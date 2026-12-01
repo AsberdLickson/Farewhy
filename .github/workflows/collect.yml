@@ -2,8 +2,10 @@ name: collect
 
 on:
   schedule:
-    - cron: "0 0,12 * * *"
-  workflow_dispatch:
+    # cron은 UTC 기준. 정각은 GitHub가 붐벼서 늦어지므로 23분에 실행
+    - cron: "23 0 * * *"    # 한국 09:23 → light
+    - cron: "23 12 * * *"   # 한국 21:23 → full
+  workflow_dispatch:        # Actions 탭에서 수동 실행 버튼
 
 jobs:
   collect:
@@ -15,7 +17,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python collect.py
+      - run: python collect.py --mode ${{ github.event.schedule == '23 12 * * *' && 'full' || github.event.schedule == '23 0 * * *' && 'light' || 'auto' }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
