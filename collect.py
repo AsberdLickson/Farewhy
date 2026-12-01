@@ -5,9 +5,10 @@
     py collect.py --mode light  # Travelpayouts 가격만 (SerpApi 횟수 안 씀)
     py collect.py --mode full   # 전체 (SerpApi 6회 사용)
 
-GitHub Actions는 하루 2번(한국 09시·21시) 실행합니다.
-  09시 → light: Travelpayouts 가격만
-  21시 → full : + SerpApi 인사이트·가격 이력 + 환율(수출입은행은 11시 이후 갱신)
+GitHub Actions는 하루 2번(한국 09:23·21:23 예약) 실행하고, 어느 예약인지로 모드를 정합니다.
+실제 실행은 몇 시간 늦어질 수 있어서 시계가 아니라 예약 이름으로 구분합니다.
+  09:23 예약 → light: Travelpayouts 가격만
+  21:23 예약 → full : + SerpApi 인사이트·가격 이력 + 환율(최근 3일)
 """
 import argparse
 import sys
@@ -151,24 +152,29 @@ def collect_serpapi():
 
 # 수출입은행 환율 --------------------------------------------------------------
 def collect_fx():
+    # 실행이 늦어져 자정을 넘기거나 주말이 끼어도 빠지는 날이 없도록 최근 3일을 함께 조회합니다.
+    # 이미 저장된 날짜는 덮어쓰기라 중복되지 않습니다.
     today = datetime.now(KST).date()
-    resp = requests.get(
-        "https://oapi.koreaexim.go.kr/site/program/financial/exchangeJSON",
-        params={"authkey": env("EXIM_KEY"), "searchdate": today.strftime("%Y%m%d"), "data": "AP01"},
-        timeout=20,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    if not data:
-        print("  [FX] 오늘 환율 없음 (주말·공휴일이거나 11시 이전) → 건너뜀")
-        return
-    rows = [
-        {"date": today.isoformat(),
-         "currency": x["cur_unit"],
-         "rate": float(x["deal_bas_r"].replace(",", ""))}
-        for x in data
-        if x.get("cur_unit") in FX_KEEP
-    ]
+    rows = []
+    for back in range(3):
+        day = today - timedelta(days=back)
+        resp = requests.get(
+            "https://oapi.koreaexim.go.kr/site/program/financial/exchangeJSON",
+            params={"authkey": env("EXIM_KEY"), "searchdate": day.strftime("%Y%m%d"), "data": "AP01"},
+            timeout=20,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if not data:
+            print(f"  [FX] {day} 환율 없음 (주말·공휴일이거나 11시 이전)")
+            continue
+        rows += [
+            {"date": day.isoformat(),
+             "currency": x["cur_unit"],
+             "rate": float(x["deal_bas_r"].replace(",", ""))}
+            for x in data
+            if x.get("cur_unit") in FX_KEEP
+        ]
     print(f"  [FX] fx_rates {upsert('fx_rates', rows, ['date', 'currency'])}행 저장")
 
 
