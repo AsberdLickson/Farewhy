@@ -123,14 +123,16 @@ st.info("④단계에서 위 근거를 바탕으로 한 AI 설명이 여기에 �
 # 백테스트 ------------------------------------------------------------------
 with st.expander("판단 규칙은 얼마나 맞았을까? (과거 가격 이력으로 검증)"):
     if bt_summary:
-        a, b, c = st.columns(3)
-        a.metric("규칙 정답률", f"{bt_summary['accuracy']}%",
-                 f"{bt_summary['accuracy'] - bt_summary['baseline_acc']:+.1f}%p vs 기준선")
-        b.metric("기준선 ('항상 지금 사라')", f"{bt_summary['baseline_acc']}%")
-        c.metric("채점한 판단 수", f"{bt_summary['scored']}건 / {bt_summary['days']}일")
-        st.caption(f"살 만함 {bt_summary['buy_n']}건 정답률 {bt_summary['buy_acc']}% · "
-                   f"기다리기 {bt_summary['wait_n']}건 정답률 {bt_summary['wait_acc']}% · "
-                   "기준: 판단 후 7일 안에 3% 이상 내렸는지. 지켜보기는 채점하지 않음.")
+        a, b = st.columns(2)
+        if bt_summary["buy_acc"] is not None:
+            a.metric(f"'살 만함' 정답률 ({bt_summary['buy_n']}건)", f"{bt_summary['buy_acc']}%",
+                     f"{bt_summary['buy_acc'] - bt_summary['baseline_acc']:+.1f}%p vs 항상 지금 사기")
+        if bt_summary["wait_acc"] is not None:
+            b.metric(f"'기다리기' 정답률 ({bt_summary['wait_n']}건)", f"{bt_summary['wait_acc']}%",
+                     f"{bt_summary['wait_acc'] - bt_summary['wait_baseline']:+.1f}%p vs 항상 기다리기")
+        st.caption(f"기준선: 항상 지금 사기 {bt_summary['baseline_acc']}% · 항상 기다리기 "
+                   f"{bt_summary['wait_baseline']}% · 대상 {bt_summary['days']}일 중 {bt_summary['scored']}건 채점 "
+                   "(지켜보기 제외) · 정답 기준: 판단 후 7일 안에 3% 이상 내렸는지")
     else:
         st.write("백테스트할 이력이 아직 부족합니다.")
 
