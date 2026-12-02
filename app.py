@@ -72,8 +72,10 @@ with left:
               delta_color="inverse")
     c2.metric("최근 60일 위치", f"하위 {r['pct']}%" if r.get("pct") is not None else "-")
     if r.get("oneway_now"):
+        chg = r["oneway_change"]
         st.metric("편도 최저가 (12~2월, Travelpayouts)", won(r["oneway_now"]),
-                  f"{r['oneway_change']:+.1f}% (직전 수집)", delta_color="inverse")
+                  "변동 없음 (직전 수집)" if abs(chg) < 0.05 else f"{chg:+.1f}% (직전 수집)",
+                  delta_color="off" if abs(chg) < 0.05 else "inverse")
 
     st.markdown("**판단 근거**")
     for line in r["reasons"]:
@@ -95,7 +97,9 @@ with right:
         if r.get("typical_low") and r.get("typical_high"):
             band = alt.Chart(pd.DataFrame([{
                 "lo": r["typical_low"], "hi": r["typical_high"]}])).mark_rect(opacity=0.12).encode(
-                y="lo:Q", y2="hi:Q")
+                y="lo:Q", y2="hi:Q",
+                tooltip=[alt.Tooltip("lo:Q", title="평소 가격대 하한", format=","),
+                         alt.Tooltip("hi:Q", title="평소 가격대 상한", format=",")])
             layers.insert(0, band)
         if r.get("current"):
             now = alt.Chart(pd.DataFrame([{"y": r["current"]}])).mark_rule(strokeDash=[4, 4]).encode(y="y:Q")
