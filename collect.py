@@ -92,29 +92,34 @@ def collect_serpapi():
     key = env("SERPAPI_KEY")
     insight_rows, history_rows = [], []
     for r in ROUTES:
-        resp = requests.get(
-            "https://serpapi.com/search.json",
-            params={
-                "engine": "google_flights",
-                "departure_id": "ICN",
-                "arrival_id": r["serp"],
-                "outbound_date": SERP_OUTBOUND,
-                "return_date": SERP_RETURN,
-                "type": "1",            # 왕복 (편도는 인사이트가 비어 옴)
-                "currency": "KRW",
-                "hl": "ko",
-                "api_key": key,
-            },
-            timeout=60,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        if data.get("error"):
-            print(f"  [SERP] {r['route']} 오류: {data['error']}")
-            continue
-        pi = data.get("price_insights")
+        base = {
+            "engine": "google_flights",
+            "departure_id": "ICN",
+            "arrival_id": r["serp"],
+            "outbound_date": SERP_OUTBOUND,
+            "return_date": SERP_RETURN,
+            "type": "1",            # 왕복 (편도는 인사이트가 비어 옴)
+            "currency": "KRW",
+            "api_key": key,
+        }
+        # 구글이 가끔 인사이트를 빼고 줄 때가 있어, 비어 있으면 언어·지역을 바꿔 한 번만 다시 묻습니다.
+        # (재시도는 인사이트가 없을 때만 하므로 SerpApi는 많아야 1회 더 씁니다)
+        pi, data = None, {}
+        for attempt, extra in enumerate([{"hl": "ko"}, {"hl": "en", "gl": "us"}]):
+            resp = requests.get("https://serpapi.com/search.json", params={**base, **extra}, timeout=60)
+            resp.raise_for_status()
+            data = resp.json()
+            if data.get("error"):
+                print(f"  [SERP] {r['route']} 오류: {data['error']}")
+                break
+            pi = data.get("price_insights")
+            if pi:
+                if attempt:
+                    print(f"  [SERP] {r['route']} 재시도로 인사이트 확보")
+                break
+            print(f"  [SERP] {r['route']} 인사이트 없음 (시도 {attempt + 1}, 항공편 {len(data.get('other_flights', []))}개)")
+            time.sleep(1)
         if not pi:
-            print(f"  [SERP] {r['route']} 인사이트 없음 (항공편 {len(data.get('other_flights', []))}개)")
             continue
 
         typical = pi.get("typical_price_range") or [None, None]
