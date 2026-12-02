@@ -190,9 +190,12 @@ def judge_route(d, route, today=None):
         r.append(f"여행 기간 앞뒤 공휴일: {names} (수요가 몰리는 시기)")
     fx = d["fx"][d["fx"]["currency"] == FX_OF.get(route)]
     if len(fx) >= 2:
-        fx_chg = _change(list(fx["date"]), list(fx["rate"]), 7)
+        fx_dates, fx_vals = list(fx["date"]), list(fx["rate"])
+        fx_chg = _change(fx_dates, fx_vals, 7)
+        base_d = max([x for x in fx_dates if x <= fx_dates[-1] - timedelta(days=7)], default=fx_dates[0])
         res["fx_change_7d"] = fx_chg
-        r.append(f"{FX_OF[route]} 환율 최근 7일 {fx_chg:+.1f}% ({fx['rate'].iloc[-1]:,.2f}원)")
+        r.append(f"{FX_OF[route]} 환율 {base_d.month}/{base_d.day} 대비 {fx_chg:+.1f}% "
+                 f"({fx_vals[-1]:,.2f}원)")
     if stale_days and stale_days >= 2:
         r.append(f"구글 인사이트가 {insight_day} 이후 제공되지 않아 판단 신뢰도가 낮음")
 
@@ -245,7 +248,10 @@ def backtest(d, horizon=7, min_history=21):
         "wait_n": int((scored["verdict"] == "기다리기").sum()),
         "wait_acc": round(float(scored.loc[scored["verdict"] == "기다리기", "correct"].mean()) * 100, 1)
         if (scored["verdict"] == "기다리기").any() else None,
+        # 공정한 비교: '살 만함'은 항상 지금 사라(안 내린 날 비율)와,
+        #             '기다리기'는 항상 기다려라(내린 날 비율)와 비교합니다.
         "baseline_acc": round(float((~bt["dropped"]).mean()) * 100, 1),
+        "wait_baseline": round(float(bt["dropped"].mean()) * 100, 1),
     }
     return bt, summary
 
