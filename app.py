@@ -5,7 +5,9 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from analyze import CITY, backtest, judge_all, load_data
+from datetime import datetime
+
+from analyze import CITY, KST, backtest, judge_all, load_data
 from db import load_env
 
 st.set_page_config(page_title="언제살래 · FareWhy", page_icon="✈️", layout="wide")
@@ -121,8 +123,29 @@ with right:
 st.divider()
 
 # "왜 변했나" (④단계에서 LLM 설명이 들어갈 자리) -------------------------------
-st.subheader("왜 이런 판단인가")
-st.info("④단계에서 위 근거를 바탕으로 한 AI 설명이 여기에 표시됩니다.")
+st.subheader(f"왜 이런 판단인가 · {CITY[route]}")
+rep = d["reports"]
+rep = rep[rep["route"] == route] if not rep.empty else rep
+if rep.empty:
+    st.info("아직 생성된 설명이 없습니다. 수집 후 explain.py가 실행되면 여기에 표시됩니다.")
+else:
+    x = rep.iloc[-1]
+    with st.container(border=True):
+        st.markdown(f"#### {x['headline']}")
+        for p in (x["points"] or []):
+            st.markdown(f"- {p}")
+        if x.get("caution"):
+            st.caption(f"※ {x['caution']}")
+    if x["source"] == "gemini":
+        st.caption(f"AI 설명 ({x['model']}) · {x['day']} 생성 · "
+                   "설명 속 숫자가 모두 수집 데이터와 일치하는지 자동 검증을 통과했어요.")
+    else:
+        why = (" AI 설명이 자동 검증(숫자·판단 일치)을 통과하지 못해 기본 설명을 보여줘요." if x.get("bad_numbers") else "")
+        st.caption(f"기본 설명 · {x['day']} 생성.{why}")
+    if x["day"] != datetime.now(KST).date():
+        st.caption(f"마지막 설명은 {x['day']} 기준이에요. 판단 카드와 날짜가 다를 수 있어요.")
+    if x["verdict"] != r["verdict"]:
+        st.warning(f"설명 생성 이후 판단이 '{x['verdict']}'에서 '{r['verdict']}'(으)로 바뀌었어요.")
 
 # 백테스트 ------------------------------------------------------------------
 with st.expander("판단 규칙은 얼마나 맞았을까? (과거 가격 이력으로 검증)"):
