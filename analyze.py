@@ -56,6 +56,10 @@ def load_data():
         "fx": _fetch("fx_rates"),
         "holidays": _fetch("holidays"),
     }
+    try:                                  # ④단계 테이블: 아직 없어도 화면은 동작
+        d["reports"] = _fetch("reports")
+    except Exception:
+        d["reports"] = pd.DataFrame()
     return prepare(d)
 
 
@@ -81,6 +85,13 @@ def prepare(d):
     fx["date"] = pd.to_datetime(fx["date"]).dt.date
     fx["rate"] = fx["rate"].astype(float)
     d["fx"] = fx.sort_values("date")
+
+    rep = d.get("reports", pd.DataFrame())
+    if not rep.empty:
+        rep = rep.copy()
+        rep["day"] = pd.to_datetime(rep["day"]).dt.date
+        rep = rep.sort_values("day")
+    d["reports"] = rep
 
     hol = d["holidays"].copy()
     hol["date"] = pd.to_datetime(hol["date"]).dt.date
