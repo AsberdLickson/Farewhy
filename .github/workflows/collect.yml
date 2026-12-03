@@ -25,3 +25,10 @@ jobs:
           TP_TOKEN: ${{ secrets.TP_TOKEN }}
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
           EXIM_KEY: ${{ secrets.EXIM_KEY }}
+      - name: explain
+        if: always()            # 수집 일부가 실패해도 설명은 만듭니다
+        run: python explain.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
