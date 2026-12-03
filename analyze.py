@@ -99,6 +99,14 @@ def prepare(d):
     return d
 
 
+def position_text(pct):
+    """백분위를 읽기 쉬운 말로: 12 → '하위 12% (싼 편)', 70 → '상위 30% (중간)'"""
+    if pct is None:
+        return "-"
+    tag = "싼 편" if pct <= CHEAP_PCT else ("비싼 편" if pct >= EXPENSIVE_PCT else "중간")
+    return f"하위 {pct}% ({tag})" if pct <= 50 else f"상위 {100 - pct}% ({tag})"
+
+
 # 판단 규칙 -----------------------------------------------------------------
 def percentile(current, past):
     """과거 가격 중 현재보다 싼 날의 비율(%). 낮을수록 지금이 싼 편."""
@@ -185,8 +193,8 @@ def judge_route(d, route, today=None):
     if res["typical_low"]:
         r.append(f"구글 가격 수준 '{lvl_ko}' (평소 {res['typical_low']:,}~{res['typical_high']:,}원)")
     if pct is not None:
-        r.append(f"최근 {len(past)}일 가격 중 하위 {pct}% 위치 "
-                 f"(최저 {res['low_60']:,}원 / 최고 {res['high_60']:,}원)")
+        r.append(f"최근 {len(past)}일 가격 중 {position_text(pct)} · "
+                 f"이 기간 최저 {res['low_60']:,}원, 최고 {res['high_60']:,}원")
         if level == "high" and pct <= CHEAP_PCT:
             r.append("구글은 이 노선 평소 대비 '높음'으로 보지만, 이 일정의 최근 가격 흐름에서는 싼 편")
         elif level == "low" and pct >= EXPENSIVE_PCT:
@@ -198,7 +206,7 @@ def judge_route(d, route, today=None):
                          (d["holidays"]["date"] <= ret_d + timedelta(days=3))]
     if not near.empty:
         names = ", ".join(f"{x.month}/{x.day} {n}" for x, n in zip(near["date"], near["name"]))
-        r.append(f"여행 기간 앞뒤 공휴일: {names} (수요가 몰리는 시기)")
+        r.append(f"여행 기간 앞뒤 공휴일: {names} (연말 연휴 기간)")
     fx = d["fx"][d["fx"]["currency"] == FX_OF.get(route)]
     if len(fx) >= 2:
         fx_dates, fx_vals = list(fx["date"]), list(fx["rate"])
@@ -206,7 +214,7 @@ def judge_route(d, route, today=None):
         base_d = max([x for x in fx_dates if x <= fx_dates[-1] - timedelta(days=7)], default=fx_dates[0])
         res["fx_change_7d"] = fx_chg
         r.append(f"{FX_OF[route]} 환율 {base_d.month}/{base_d.day} 대비 {fx_chg:+.1f}% "
-                 f"({fx_vals[-1]:,.2f}원)")
+                 f"({fx_vals[-1]:,.2f}원, 현지 경비 참고용 · 원화 항공권 가격과 직접 연결되지 않음)")
     if stale_days and stale_days >= 2:
         r.append(f"구글 인사이트가 {insight_day} 이후 제공되지 않아 판단 신뢰도가 낮음")
 
