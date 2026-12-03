@@ -7,7 +7,7 @@ import streamlit as st
 
 from datetime import datetime
 
-from analyze import CITY, KST, backtest, judge_all, load_data
+from analyze import CITY, KST, backtest, judge_all, load_data, position_text
 from db import load_env
 
 st.set_page_config(page_title="언제살래 · FareWhy", page_icon="✈️", layout="wide")
@@ -49,7 +49,7 @@ summary = pd.DataFrame([{
     "노선": r["city"],
     "판단": r["verdict"],
     "왕복 현재가": won(r.get("current")),
-    "최근 60일 위치": f"하위 {r['pct']}%" if r.get("pct") is not None else "-",
+    "최근 60일 위치": position_text(r.get("pct")),
     "구글 수준": LEVEL_KO.get(r.get("level"), "-"),
     "7일 변화": f"{r['change_7d']:+.1f}%" if r.get("change_7d") is not None else "-",
     "신뢰도": r["confidence"],
@@ -72,7 +72,7 @@ with left:
     c1.metric("왕복 현재가", won(r.get("current")),
               f"{r['change_7d']:+.1f}% (7일)" if r.get("change_7d") is not None else None,
               delta_color="inverse")
-    c2.metric("최근 60일 위치", f"하위 {r['pct']}%" if r.get("pct") is not None else "-")
+    c2.metric("최근 60일 위치", position_text(r.get("pct")))
     if r.get("oneway_now"):
         chg = r["oneway_change"]
         st.metric("편도 최저가 (12~2월, Travelpayouts)", won(r["oneway_now"]),
