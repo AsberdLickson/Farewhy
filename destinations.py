@@ -11,14 +11,14 @@ import os
 from datetime import date, timedelta
 
 DEST = {
-    "ICN-TYO": {"city": "도쿄", "country": "JP", "lat": 35.68, "lon": 139.69},
-    "ICN-OSA": {"city": "오사카", "country": "JP", "lat": 34.69, "lon": 135.50},
-    "ICN-FUK": {"city": "후쿠오카", "country": "JP", "lat": 33.59, "lon": 130.40},
-    "ICN-TPE": {"city": "타이베이", "country": "TW", "lat": 25.03, "lon": 121.57},
-    "ICN-BKK": {"city": "방콕", "country": "TH", "lat": 13.76, "lon": 100.50},
-    "ICN-DAD": {"city": "다낭", "country": "VN", "lat": 16.05, "lon": 108.22},
+    "ICN-TYO": {"city": "도쿄", "country": "JP", "lat": 35.68, "lon": 139.69, "tz": 9},
+    "ICN-OSA": {"city": "오사카", "country": "JP", "lat": 34.69, "lon": 135.50, "tz": 9},
+    "ICN-FUK": {"city": "후쿠오카", "country": "JP", "lat": 33.59, "lon": 130.40, "tz": 9},
+    "ICN-TPE": {"city": "타이베이", "country": "TW", "lat": 25.03, "lon": 121.57, "tz": 8},
+    "ICN-BKK": {"city": "방콕", "country": "TH", "lat": 13.76, "lon": 100.50, "tz": 7},
+    "ICN-DAD": {"city": "다낭", "country": "VN", "lat": 16.05, "lon": 108.22, "tz": 7},
 }
-SEOUL = {"city": "서울", "lat": 37.57, "lon": 126.98}
+SEOUL = {"city": "서울", "lat": 37.57, "lon": 126.98, "tz": 9}
 
 # (해당 월 목록, 이름, 시기, 한 줄 메모)
 FESTIVALS = {
@@ -77,6 +77,24 @@ def day_length(lat, d):
     return 2 * math.degrees(math.acos(cos_h)) / 15
 
 
+def sun_times(lat, lon, tz, d):
+    """일출·일몰 현지 시각(시간 단위 소수). 태양 남중 시각 = 12시 - 균시차 - 경도 보정."""
+    n = d.timetuple().tm_yday
+    b = 2 * math.pi * (n - 81) / 364
+    eot = 9.87 * math.sin(2 * b) - 7.53 * math.cos(b) - 1.5 * math.sin(b)   # 균시차(분)
+    noon = 12 - eot / 60 - (lon - tz * 15) * 4 / 60
+    half = day_length(lat, d) / 2
+    return noon - half, noon + half
+
+
+def clock(hours):
+    h = int(hours)
+    m = int(round((hours - h) * 60))
+    if m == 60:
+        h, m = h + 1, 0
+    return f"{h:02d}:{m:02d}"
+
+
 def hm(hours):
     h = int(hours)
     m = int(round((hours - h) * 60))
@@ -86,12 +104,16 @@ def hm(hours):
 
 
 def daylight_summary(route, d):
-    city = day_length(DEST[route]["lat"], d)
+    info = DEST[route]
+    city = day_length(info["lat"], d)
     seoul = day_length(SEOUL["lat"], d)
+    rise, set_ = sun_times(info["lat"], info["lon"], info["tz"], d)
     diff = (city - seoul) * 60
-    gap = f"{int(abs(diff) // 60)}시간 {int(abs(diff) % 60)}분" if abs(diff) >= 60 else f"{abs(diff):.0f}분"
+    mins = int(round(abs(diff)))
+    gap = (f"{mins // 60}시간" + (f" {mins % 60}분" if mins % 60 else "")) if mins >= 60 else f"{mins}분"
     comp = "서울과 비슷해요" if abs(diff) < 10 else f"서울보다 {gap} {'길어요' if diff > 0 else '짧아요'}"
-    return {"hours": city, "text": hm(city), "seoul_text": hm(seoul), "compare": comp}
+    return {"hours": city, "text": hm(city), "seoul_text": hm(seoul), "compare": comp,
+            "sunrise": clock(rise), "sunset": clock(set_)}
 
 
 # 기후 ----------------------------------------------------------------------
