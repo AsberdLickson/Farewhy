@@ -8,6 +8,7 @@ import streamlit as st
 from datetime import date, datetime, timedelta
 
 import destinations as dest
+import ui
 from analyze import CITY, KST, backtest, judge_all, load_data, position_text
 from collect import SERP_OUTBOUND, SERP_RETURN
 from db import load_env
@@ -61,33 +62,74 @@ def festival_lines(items):
 
 
 # 관심 여행지 (주소에 저장되어 즐겨찾기하면 다음에도 유지) ------------------------
+CHIP = {"살 만함": "green", "지켜보기": "orange", "기다리기": "red"}
+
+
+def verdict_chip(v):
+    return f":{CHIP.get(v, 'gray')}-background[**{ui.VERDICT_ICON.get(v, v)}**]"
+
+
+def change_md(chg):
+    t = ui.change_text(chg)
+    if chg is None or abs(chg) < ui.FLAT:
+        return f":gray[{t}]"
+    return f":{'red' if chg > 0 else 'green'}[**{t}**]"
+
+
+def climate_metrics(route, month, d_):
+    c = dest.month_climate(route, month)
+    dl = dest.daylight_summary(route, d_)
+    m1, m2, m3 = st.columns(3)
+    m1.metric(f"{month}월 최고/최저", f"{c['tmax']:.0f}° / {c['tmin']:.0f}°" if c else "-")
+    m2.metric("비 오는 날", f"{c['rain_days']:.0f}일" if c else "-",
+              f"강수 {c['precip']:.0f}mm" if c else None, delta_color="off")
+    m3.metric("낮 길이", dl["text"].replace("시간 ", "h ").replace("분", "m"), dl["compare"], delta_color="off")
+
+
+def event_chips(trip_hol, soon_hol, fests):
+    chips = [f":red-background[🎌 {d_.month}/{d_.day} {ko} · 여행 중]" for d_, ko, _ in trip_hol]
+    chips += [f":orange-background[📅 {d_.month}/{d_.day} {ko}]" for d_, ko, _ in soon_hol
+              if all(d_ != t[0] for t in trip_hol)][:4]
+    chips += [f":violet-background[🎉 {name} · {when}]" for _, name, when, _ in fests]
+    if chips:
+        st.markdown(" ".join(chips))
+    for _, name, _, memo in fests:
+        st.caption(f"🎉 {name}: {memo}")
+
+
 saved = [x for x in st.query_params.get("fav", "").split(",") if x in by_route]
 with st.sidebar:
     st.header("⭐ 관심 여행지")
     favs = st.multiselect("앱을 열면 바로 볼 여행지", list(by_route), default=saved,
                           format_func=lambda x: CITY[x])
     st.caption("고른 뒤 이 페이지를 즐겨찾기하면 다음에도 그대로 열려요.")
+    st.markdown("**색 읽는 법**")
+    st.markdown(":green-background[✅ 살 만함] :orange-background[👀 지켜보기] :red-background[⏳ 기다리기]")
+    st.markdown(":green[**▼ 가격 내림**] · :red[**▲ 가격 오름**] · :gray[– 변화 1% 미만]")
+    st.markdown(":red-background[🎌 여행 중 공휴일] :orange-background[📅 다가오는 공휴일] "
+                ":violet-background[🎉 축제]")
 if favs != saved:
     st.query_params["fav"] = ",".join(favs)
 
 if favs:
     st.subheader("⭐ 내 관심 여행지")
     st.caption(f"여행 일정 {TRIP_START.month}/{TRIP_START.day}~{TRIP_END.month}/{TRIP_END.day} 기준 · "
-               "다가오는 일정은 오늘부터 60일")
+               "다가오는 공휴일은 오늘부터 60일")
     cols = st.columns(min(len(favs), 3))
     for i, fr in enumerate(favs):
         b = dest.briefing(fr, TODAY, TRIP_START, TRIP_END)
         jr = by_route[fr]
         with cols[i % len(cols)].container(border=True):
             st.markdown(f"#### {b['city']}")
-            st.markdown(f"**{jr['verdict']}** · 왕복 {won(jr.get('current'))}")
-            st.markdown(f"🌡️ {b['climate'] or '기후 데이터 없음 (climate.json 필요)'}")
-            st.markdown(f"☀️ 낮 길이 {b['daylight']['text']} — {b['daylight']['compare']}")
-            st.markdown(f"🎌 여행 기간 앞뒤 현지 공휴일: {holiday_line(b['trip_holidays'])}")
-            st.markdown(f"📅 다가오는 현지 공휴일: {holiday_line(b['soon_holidays'])}")
-            fests = {f[1]: f for f in b["trip_festivals"] + b["soon_festivals"]}.values()
-            for line in festival_lines(list(fests)):
-                st.markdown(f"🎉 {line}")
+            st.markdown(f"{verdict_chip(jr['verdict'])} &nbsp; 왕복 **{won(jr.get('current'))}** "
+                        f"&nbsp; 7일 {change_md(jr.get('change_7d'))}")
+            climate_metrics(fr, TRIP_START.month, TRIP_START)
+            band = ui.climate_band(fr, TRIP_START.month, height=140, compact=True)
+            if band is not None:
+                st.altair_chart(band, width="stretch")
+            st.altair_chart(ui.trip_strip(fr, TRIP_START, TRIP_END), width="stretch")
+            fests = list({f[1]: f for f in b["trip_festivals"] + b["soon_festivals"]}.values())
+            event_chips(b["trip_holidays"], b["soon_holidays"], fests)
     st.divider()
 else:
     st.info("왼쪽 사이드바(모바일은 왼쪽 위 ›)에서 관심 여행지를 고르면 날씨·낮 길이·공휴일·축제를 "
@@ -95,16 +137,18 @@ else:
 
 # 전체 요약 ----------------------------------------------------------------
 st.subheader("오늘의 판단")
+counts = {v: sum(r_["verdict"] == v for r_ in results) for v in ("살 만함", "지켜보기", "기다리기")}
+st.markdown(" ".join(f"{verdict_chip(v)} {n}곳" for v, n in counts.items()))
 summary = pd.DataFrame([{
-    "노선": r["city"],
-    "판단": r["verdict"],
-    "왕복 현재가": won(r.get("current")),
-    "최근 60일 위치": position_text(r.get("pct")),
-    "구글 수준": LEVEL_KO.get(r.get("level"), "-"),
-    "7일 변화": f"{r['change_7d']:+.1f}%" if r.get("change_7d") is not None else "-",
-    "신뢰도": r["confidence"],
-} for r in results])
-st.dataframe(summary, hide_index=True, width="stretch")
+    "노선": r_["city"],
+    "판단": ui.VERDICT_ICON.get(r_["verdict"], r_["verdict"]),
+    "왕복 현재가": won(r_.get("current")),
+    "7일 변화": ui.change_text(r_.get("change_7d")),
+    "최근 60일 위치": position_text(r_.get("pct")),
+    "구글 수준": LEVEL_KO.get(r_.get("level"), "-"),
+    "신뢰도": r_["confidence"],
+} for r_ in results])
+st.dataframe(ui.style_summary(summary), hide_index=True, width="stretch")
 any_r = results[0]
 st.caption(f"판단 대상: 왕복 {any_r['outbound']} ~ {any_r['return']} (매일 같은 일정으로 조회) · "
            f"출발까지 {any_r['days_left']}일")
@@ -174,58 +218,44 @@ st.divider()
 
 # 여행지 정보 ----------------------------------------------------------------
 st.subheader(f"여행지 정보 · {CITY[route]}")
+b = dest.briefing(route, TODAY, TRIP_START, TRIP_END)
 info_l, info_r = st.columns([1, 1])
 with info_l:
-    b = dest.briefing(route, TODAY, TRIP_START, TRIP_END)
-    st.markdown(f"**여행 기간 ({TRIP_START.month}/{TRIP_START.day}~{TRIP_END.month}/{TRIP_END.day})**")
-    st.markdown(f"- 🌡️ {b['climate'] or '기후 데이터 없음 (climate.json 필요)'}")
-    st.markdown(f"- ☀️ 낮 길이 {b['daylight']['text']} (서울 {b['daylight']['seoul_text']}) — "
-                f"{b['daylight']['compare']}")
-    st.markdown(f"- 🎌 여행 기간 앞뒤 현지 공휴일: {holiday_line(b['trip_holidays'], 5)}")
-    year_hol = dest.local_holidays(route, TODAY, TODAY + timedelta(days=365))
-    if year_hol:
-        st.markdown("**앞으로 1년 현지 공휴일**")
-        st.dataframe(pd.DataFrame([{"날짜": d_, "공휴일": ko, "원래 이름": en} for d_, ko, en in year_hol]),
-                     hide_index=True, width="stretch", height=240)
-    fest_all = dest.FESTIVALS.get(route, [])
-    if fest_all:
-        st.markdown("**주요 축제·행사**")
-        for line in festival_lines(fest_all):
-            st.markdown(f"- 🎉 {line}")
+    st.markdown(f"**여행 기간 {TRIP_START.month}/{TRIP_START.day}~{TRIP_END.month}/{TRIP_END.day}**")
+    climate_metrics(route, TRIP_START.month, TRIP_START)
+    st.altair_chart(ui.trip_strip(route, TRIP_START, TRIP_END), width="stretch")
+    st.caption("파란 칸: 여행일 · 주황 테두리: 현지 공휴일")
+    event_chips(b["trip_holidays"], b["soon_holidays"],
+                list({f[1]: f for f in b["trip_festivals"] + b["soon_festivals"]}.values()))
 with info_r:
-    months = dest.climate().get(route, {}).get("months", {})
-    seoul = dest.climate().get("SEOUL", {}).get("months", {})
-    if months:
-        rows = []
-        for m in range(1, 13):
-            c = months.get(str(m))
-            if not c:
-                continue
-            rows += [{"월": m, "구분": f"{CITY[route]} 최고", "기온": c["tmax"]},
-                     {"월": m, "구분": f"{CITY[route]} 최저", "기온": c["tmin"]}]
-            if seoul.get(str(m)):
-                rows.append({"월": m, "구분": "서울 최고", "기온": seoul[str(m)]["tmax"]})
-        tdf = pd.DataFrame(rows)
-        st.markdown("**월별 평년 기온** (점선: 여행 월)")
-        chart = alt.Chart(tdf).mark_line(point=True).encode(
-            x=alt.X("월:O", title=None),
-            y=alt.Y("기온:Q", title="℃"),
-            color=alt.Color("구분:N", legend=alt.Legend(orient="bottom", title=None)),
-            strokeDash=alt.condition(alt.datum.구분 == "서울 최고", alt.value([4, 3]), alt.value([1, 0])),
-            tooltip=["월", "구분", alt.Tooltip("기온:Q", format=".1f")],
-        )
-        trip_rule = alt.Chart(pd.DataFrame([{"월": TRIP_START.month}])).mark_rule(strokeDash=[4, 4]).encode(x="월:O")
-        st.altair_chart(alt.layer(chart, trip_rule).properties(height=260), width="stretch")
-        table = pd.DataFrame([{
-            "월": m,
-            "최고/최저(℃)": f"{months[str(m)]['tmax']:.0f} / {months[str(m)]['tmin']:.0f}",
-            "비 오는 날": f"{months[str(m)]['rain_days']:.0f}일",
-            "낮 길이": dest.hm(dest.day_length(dest.DEST[route]['lat'], date(TODAY.year, m, 15))),
-        } for m in range(1, 13) if str(m) in months])
-        st.dataframe(table, hide_index=True, width="stretch", height=250)
-    else:
-        st.info("기후 데이터가 아직 없어요. load_climate.py를 한 번 실행해 climate.json을 올려 주세요.")
-st.caption("기후: Open-Meteo 과거 날씨(CC BY 4.0) 2016~2025년 평균 · 낮 길이: 위도 기반 계산(매월 15일) · "
+    t1, t2, t3 = st.tabs(["🌡️ 기온", "☔ 비", "☀️ 낮 길이"])
+    with t1:
+        band = ui.climate_band(route, TRIP_START.month, height=230)
+        if band is not None:
+            st.altair_chart(band, width="stretch")
+            st.caption("주황 띠: 월평균 최저~최고 기온 · 회색 점선: 서울 최고기온 · 강조 점: 여행 월")
+        else:
+            st.info("기후 데이터가 아직 없어요. load_climate.py로 climate.json을 만들어 올려 주세요.")
+    with t2:
+        rb = ui.rain_bars(route, TRIP_START.month)
+        if rb is not None:
+            st.altair_chart(rb, width="stretch")
+            st.caption("진한 막대: 여행 월 · 비 오는 날 = 하루 1mm 이상")
+    with t3:
+        st.altair_chart(ui.daylight_line(route, TRIP_START.month), width="stretch")
+        st.caption("매월 15일 기준 일출~일몰 시간")
+
+tl = ui.year_timeline(route, TODAY)
+if tl is not None:
+    st.markdown("**앞으로 1년 · 현지 공휴일과 축제**")
+    st.altair_chart(tl, width="stretch")
+    st.caption("◆ 주황: 현지 공휴일 (마우스를 올리면 이름) · 보라 띠: 축제·행사 시기")
+year_hol = dest.local_holidays(route, TODAY, TODAY + timedelta(days=365))
+if year_hol:
+    with st.expander("현지 공휴일 목록 보기"):
+        st.dataframe(pd.DataFrame([{"날짜": d_, "공휴일": ko, "원래 이름": en} for d_, ko, en in year_hol]),
+                     hide_index=True, width="stretch")
+st.caption("기후: Open-Meteo 과거 날씨(CC BY 4.0) 2016~2025년 평균 · 낮 길이: 위도 기반 계산 · "
            "공휴일: python-holidays · 축제 시기는 해마다 달라질 수 있어 공식 발표를 확인하세요.")
 
 st.divider()
