@@ -52,7 +52,7 @@ def load_data():
     d = {
         "insights": _fetch("price_insights"),
         "history": _fetch("price_history", "route,outbound_date,return_date,date,price"),
-        "prices": _fetch("prices", "collected_at,route,price"),
+        "prices": _fetch("prices", "collected_at,route,price,departure_at,airline"),
         "fx": _fetch("fx_rates"),
         "holidays": _fetch("holidays"),
     }
@@ -78,6 +78,7 @@ def prepare(d):
     p = d["prices"].copy()
     p["collected_at"] = pd.to_datetime(p["collected_at"], utc=True).dt.tz_convert(KST)
     p["run"] = p["collected_at"].dt.floor("10min")
+    d["prices_raw"] = p
     d["oneway"] = (p.groupby(["route", "run"])["price"].min().reset_index()
                    .sort_values(["route", "run"]))
 
@@ -214,7 +215,7 @@ def judge_route(d, route, today=None):
         base_d = max([x for x in fx_dates if x <= fx_dates[-1] - timedelta(days=7)], default=fx_dates[0])
         res["fx_change_7d"] = fx_chg
         r.append(f"{FX_OF[route]} 환율 {base_d.month}/{base_d.day} 대비 {fx_chg:+.1f}% "
-                 f"({fx_vals[-1]:,.2f}원, 현지 경비 참고용 · 원화 항공권 가격과 직접 연결되지 않음)")
+                 f"({fx_vals[-1]:,.2f}원, 현지 경비 참고용)")
     if stale_days and stale_days >= 2:
         r.append(f"구글 인사이트가 {insight_day} 이후 제공되지 않아 판단 신뢰도가 낮음")
 
