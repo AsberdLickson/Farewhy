@@ -1,18 +1,19 @@
 """④단계: '왜 이런 판단인가'를 AI(Gemini)로 설명하고 reports 테이블에 저장합니다.
 
 흐름 (노선마다)
-  1. analyze.judge_route()로 판단과 근거 문장을 만든다
-  2. 근거를 '사실 목록' 텍스트로 정리한다 (AI가 볼 수 있는 유일한 정보)
-  3. Gemini에게 '사실에 있는 것만 써라'는 규칙과 함께 보낸다 (JSON으로 답하게 함)
-  4. 숫자 검증: AI 답변 속 숫자가 모두 사실 목록에 있는지 확인한다
-     - 통과 → AI 설명 저장 / 실패 → 템플릿 설명 저장 (AI 원문은 raw에 보관)
+  1. analyze.judge_route()로 판단을 만든다
+  2. insights.build()가 판단을 7개 관점의 사실로 풀고, 관점마다 신뢰 수준을 계산한다
+     (판단 이유 · 가격 위치 · 최근 흐름 · 노선 특성 · 다른 노선 비교 · 대안 · 여행 정보)
+  3. Gemini에게 '사실에 있는 것만, 관점을 밝혀서' 설명하게 한다 (JSON)
+  4. 검증: 숫자가 사실에 있는지, 판단과 다른 말을 하지 않는지, 관점 이름이 올바른지
+     - 신뢰 수준은 AI가 아니라 코드가 계산한 값으로 덮어쓴다
+     - 통과 → AI 설명 / 실패 → 사실로 만든 기본 설명 (AI 원문은 raw에 보관)
   5. reports 테이블에 노선·날짜별 한 건으로 덮어쓴다
-     - 근거가 오늘 이미 만든 것과 같으면 AI를 다시 부르지 않는다
 
 사용법
     py explain.py               # 6개 노선 설명 생성 후 저장
     py explain.py --dry-run     # 저장하지 않고 화면에만 출력 (AI는 호출함)
-    py explain.py --no-llm      # AI 없이 템플릿으로만 (키 없이 흐름 점검용)
+    py explain.py --no-llm      # AI 없이 기본 설명으로만
     py explain.py --force       # 근거가 같아도 다시 생성
 """
 import argparse
@@ -22,58 +23,44 @@ import os
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import date, datetime
 
 import requests
 
-from analyze import CITY, KST, judge_route, load_data
-from collect import ROUTES
+import insights
+from analyze import CITY, KST, backtest, judge_all, judge_route, load_data
+from collect import ROUTES, SERP_OUTBOUND, SERP_RETURN
 from db import load_env, upsert
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta"
-# 모델 이름은 자주 바뀌므로 '항상 최신' 별칭을 먼저 쓰고, 안 되면 목록에서 찾습니다.
-MODEL_CANDIDATES = ["gemini-flash-lite-latest", "gemini-flash-latest"]
+# 설명 품질을 위해 Flash를 먼저, 안 되면 Flash-Lite, 그래도 안 되면 모델 목록에서 찾습니다.
+MODEL_CANDIDATES = ["gemini-flash-latest", "gemini-flash-lite-latest"]
 
-SYSTEM_PROMPT = """너는 항공권 가격 판단을 설명하는 도우미다. 반드시 아래 규칙을 지켜라.
-1. [사실]에 적힌 내용과 숫자만 쓴다. 새로운 숫자, 날짜, 항공사, 행사, 뉴스, 수요 통계를 만들지 않는다.
-2. 숫자는 [사실]에 적힌 형태 그대로 옮긴다. 반올림하거나 '약 40만 원'처럼 바꾸지 않는다.
-3. 원인을 단정하지 않는다. 가격 변화와 다른 사실이 같은 시기에 나타났으면
-   '~와 함께 나타났어요', '~의 영향일 수 있어요'처럼 쓴다.
-4. 근거가 부족하면 '뚜렷한 원인을 찾기 어려워요'라고 쓴다.
-5. [사실]의 판단(살 만함/지켜보기/기다리기)을 바꾸거나 반대로 권하지 않는다.
-6. 환율은 현지 경비 참고 정보다. 항공권 가격 변화의 원인으로 연결하지 않는다.
-7. '~와 함께 나타났어요'는 서로 다른 두 사실이 같은 시기에 실제로 함께 변했을 때만 쓴다.
-   막연히 '여러 요인이 함께 나타났다'고 쓰지 않는다.
-8. points 순서: ① 판단의 핵심 이유(가격 위치·구글 수준) ② 최근 7일 가격 변화 ③ 그 밖의 참고 사실.
-   공휴일처럼 모든 노선에 공통인 사실은 한 문장으로 짧게 쓴다.
-9. 한국어 해요체로, 짧고 쉽게 쓴다.
+SYSTEM_PROMPT = """너는 항공권 가격 판단의 '이유'를 설명하는 도우미다. 사람이 스스로 결정할 수 있게 돕는 것이 목적이다.
+
+[사실]은 관점별로 나뉘어 있고, 관점마다 (신뢰 높음/보통/낮음)이 붙어 있다. 반드시 지켜라.
+1. [사실]에 적힌 내용과 숫자만 쓴다. 새 숫자·날짜·항공사·행사·뉴스·수요 통계를 만들지 않는다.
+2. 숫자는 [사실]에 적힌 형태 그대로 옮긴다. 반올림하거나 바꾸지 않는다.
+3. 두 가지 '왜'를 구분한다.
+   - 왜 이런 판단인가: [판단 이유] 관점을 근거로 '~때문에 ~로 판단했어요'처럼 분명하게 쓴다.
+   - 왜 가격이 이런가: 원인을 단정하지 않는다. '~와 함께 나타났어요', '~일 가능성이 있어요'처럼 쓰고,
+     원인을 알 수 없으면 '원인은 데이터로 확인할 수 없어요'라고 쓴다.
+4. 판단(살 만함/지켜보기/기다리기)을 바꾸거나 반대로 권하지 않는다.
+5. 환율은 현지 경비 참고 정보다. 가격 변화의 원인으로 연결하지 않는다.
+6. points는 5~8개. 각 항목에 그 문장의 근거가 된 관점 이름을 section에 정확히 적는다.
+   [판단 이유]를 맨 앞에, 그다음 가격 위치 → 최근 흐름 → 노선 특성 → 다른 노선 비교 → 대안 → 여행 정보 순서로.
+   한 문장에 사실 하나만 늘어놓지 말고, 사실이 판단에 어떤 의미인지 이어서 설명한다.
+   예: '하루 평균 등락 폭이 4.2%라 며칠 사이에도 가격이 크게 바뀔 수 있어요'
+7. 신뢰가 '낮음'인 관점의 내용은 문장 안에서도 '데이터가 부족해 참고만 하세요'처럼 낮다는 걸 밝힌다.
+8. caution에는 이 설명 전체에서 가장 조심해야 할 한계 하나를 쓴다. 환율 이야기는 쓰지 않는다.
+9. 모든 문장은 한국어 해요체(~예요, ~어요)로 쓴다.
 아래 JSON 형식으로만 답한다:
-{"headline": "판단을 요약한 한 문장 (40자 이내)",
- "points": ["근거를 풀어 쓴 문장 2~4개"],
- "caution": "이 판단을 볼 때 주의할 점 한 문장"}"""
+{"headline": "판단과 핵심 이유를 담은 한 문장 (45자 이내)",
+ "points": [{"section": "판단 이유", "text": "..."}, ...],
+ "caution": "가장 조심해야 할 한계 한 문장"}"""
 
 
-# 1~2. 근거를 사실 목록으로 ---------------------------------------------------
-def build_facts(res):
-    """judge_route 결과를 AI에게 줄 사실 목록(텍스트)과 저장용 dict로 만듭니다."""
-    lines = [
-        f"노선: 인천 → {res['city']}",
-        f"대상 일정: 왕복 {res['outbound']} ~ {res['return']}",
-        f"판단: {res['verdict']} (신뢰도 {res['confidence']})",
-    ]
-    if res.get("current"):
-        lines.append(f"현재 왕복 최저가: {res['current']:,}원")
-    lines += [f"근거: {x}" for x in res["reasons"]]
-    if res.get("oneway_now"):
-        lines.append(f"참고 - 편도 최저가(12~2월 출발): {res['oneway_now']:,}원, "
-                     f"직전 수집 대비 {res['oneway_change']:+.1f}%")
-    text = "\n".join(lines)
-    data = {k: (str(v) if not isinstance(v, (int, float, str, list, type(None))) else v)
-            for k, v in res.items()}
-    return text, data
-
-
-# 4. 숫자 검증 ---------------------------------------------------------------
+# 숫자·판단 검증 ---------------------------------------------------------------
 NUM_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
@@ -87,41 +74,45 @@ def numbers_in(text):
     return out
 
 
+def answer_text(answer):
+    pts = answer.get("points", [])
+    texts = [p.get("text", "") if isinstance(p, dict) else str(p) for p in pts]
+    return " ".join([answer.get("headline", ""), *texts, answer.get("caution", "")])
+
+
 def validate(answer, facts_text):
-    """AI 답변의 숫자 중 사실 목록에 없는 것을 찾습니다. 한 자리 숫자(1~9)는 문장 표현이라 제외."""
+    """AI 답변의 숫자 중 사실 목록에 없는 것. 한 자리 숫자(1~9)는 문장 표현이라 제외."""
     allowed = numbers_in(facts_text)
-    said = numbers_in(" ".join([answer.get("headline", ""), *answer.get("points", []),
-                                answer.get("caution", "")]))
-    bad = sorted(n for n in said - allowed if not (n.isdigit() and int(n) < 10))
-    return bad
+    said = numbers_in(answer_text(answer))
+    return sorted(n for n in said - allowed if not (n.isdigit() and int(n) < 10))
 
 
 def verdict_conflict(answer, verdict):
-    """AI가 판단과 다른 판단 단어를 쓰면 실패로 봅니다 (예: '살 만함'인데 '기다리세요')."""
-    text = " ".join([answer.get("headline", ""), *answer.get("points", []), answer.get("caution", "")])
-    words = {"살 만함": ["기다리기", "기다리세요", "지켜보기"],
-             "기다리기": ["살 만함", "지금 사세요", "지켜보기"],
-             "지켜보기": ["살 만함", "기다리기", "지금 사세요", "기다리세요"]}.get(verdict, [])
+    text = answer_text(answer)
+    words = {"살 만함": ["기다리세요", "기다려 보", "지켜보세요", "지켜볼 때", "지켜보는 게"],
+             "기다리기": ["지금 사세요", "살 만해요", "살 만한", "지켜볼 때"],
+             "지켜보기": ["지금 사세요", "기다리세요", "살 만해요"]}.get(verdict, [])
     return [w for w in words if w in text]
 
 
-def check_shape(answer):
-    return (isinstance(answer, dict) and isinstance(answer.get("headline"), str)
-            and isinstance(answer.get("points"), list) and 1 <= len(answer["points"]) <= 5
-            and all(isinstance(p, str) for p in answer["points"])
-            and isinstance(answer.get("caution", ""), str))
+def check_shape(answer, sections):
+    if not (isinstance(answer, dict) and isinstance(answer.get("headline"), str)
+            and isinstance(answer.get("points"), list) and 3 <= len(answer["points"]) <= 10):
+        return False
+    return all(isinstance(p, dict) and p.get("section") in sections and isinstance(p.get("text"), str)
+               for p in answer["points"])
 
 
-# 템플릿 (AI가 없거나 검증 실패 시) -------------------------------------------
-def template_answer(res):
-    head = {"살 만함": "최근 가격 흐름에서 싼 편이에요",
-            "기다리기": "최근 가격 흐름에서 비싼 편이에요",
-            "지켜보기": "싸지도 비싸지도 않은 중간 가격대예요"}.get(res["verdict"], "판단할 데이터가 부족해요")
-    return {
-        "headline": f"{res['city']}: {res['verdict']} — {head}",
-        "points": res["reasons"][:4],
-        "caution": "가격은 매일 바뀌고, 이 판단은 과거 흐름에 기반한 참고 정보예요.",
-    }
+# 기본 설명 (AI가 없거나 검증 실패 시) -------------------------------------------
+def template_answer(res, sec):
+    head = {"살 만함": "최근 가격 흐름에서 싼 편이라 살 만해요",
+            "기다리기": "최근 가격 흐름에서 비싼 편이라 기다려 볼 만해요",
+            "지켜보기": "싸지도 비싸지도 않은 중간 가격대라 지켜볼 때예요"}.get(res["verdict"], "판단할 데이터가 부족해요")
+    pts = []
+    for k, items in sec.items():
+        pts += [{"section": k, "text": x} for x in items[:2]]
+    return {"headline": f"{res['city']}: {head}", "points": pts[:10],
+            "caution": "가격은 매일 바뀌고, 이 설명은 과거 흐름에 기반한 참고 정보예요."}
 
 
 # 3. Gemini 호출 -------------------------------------------------------------
@@ -159,6 +150,9 @@ def call_gemini(facts_text, key):
                 time.sleep(20)
                 r = requests.post(f"{GEMINI_URL}/models/{model}:generateContent",
                                   headers={"x-goog-api-key": key}, json=body, timeout=60)
+                if r.status_code == 429:      # 그래도 한도 초과면 다음 모델(Flash-Lite)로
+                    tried.append(f"{model}:429")
+                    continue
             r.raise_for_status()
             text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
             _model_cache["ok"] = model
@@ -183,13 +177,16 @@ def today_hashes():
     return {x["route"]: (x["facts_hash"], x["source"]) for x in r.json()}
 
 
-def explain_route(d, route, key, use_llm=True):
-    res = judge_route(d, route)
-    facts_text, facts = build_facts(res)
+def explain_route(d, route, key, results, bt, use_llm=True):
+    res = next((r for r in results if r["route"] == route), None) or judge_route(d, route)
+    today = datetime.now(KST).date()
+    sec, conf, overall, why = insights.build(d, res, results, bt, today,
+                                             date.fromisoformat(SERP_OUTBOUND), date.fromisoformat(SERP_RETURN))
+    facts_text = insights.facts_text(res, sec, conf, overall, why)
     row = {
-        "route": route, "day": datetime.now(KST).date().isoformat(),
-        "verdict": res["verdict"], "confidence": res["confidence"],
-        "facts": {"text": facts_text, **facts},
+        "route": route, "day": today.isoformat(),
+        "verdict": res["verdict"], "confidence": overall,
+        "facts": {"text": facts_text, "sections": sec, "section_confidence": conf},
         "facts_hash": hashlib.sha1(facts_text.encode()).hexdigest()[:12],
         "raw": None, "bad_numbers": [], "model": None,
     }
@@ -198,7 +195,7 @@ def explain_route(d, route, key, use_llm=True):
         try:
             ai, model = call_gemini(facts_text, key)
             row["raw"], row["model"] = json.dumps(ai, ensure_ascii=False), model
-            if not check_shape(ai):
+            if not check_shape(ai, list(sec)):
                 row["bad_numbers"] = ["형식 오류"]
                 validated = False
             else:
@@ -208,12 +205,16 @@ def explain_route(d, route, key, use_llm=True):
                     validated = False
                 else:
                     answer, source = ai, "gemini"
-        except Exception as e:                # AI가 실패해도 템플릿으로 저장은 합니다
+        except Exception as e:                # AI가 실패해도 기본 설명으로 저장은 합니다
             row["raw"] = f"오류: {e}"
             validated = False
     if answer is None:
-        answer = template_answer(res)
-    row.update(headline=answer["headline"], points=answer["points"],
+        answer = template_answer(res, sec)
+    # 신뢰 수준은 AI 답과 상관없이 코드가 계산한 값으로 붙입니다
+    items = [{"section": p["section"], "text": p["text"], "confidence": conf.get(p["section"], "보통")}
+             for p in answer["points"]]
+    row.update(headline=answer["headline"],
+               points={"items": items, "overall": overall, "why": why},
                caution=answer.get("caution", ""), source=source, validated=validated)
     return row
 
@@ -228,26 +229,30 @@ def main():
 
     key = os.environ.get("GEMINI_KEY")
     if not key and not args.no_llm:
-        print("[안내] GEMINI_KEY가 없어 템플릿 설명으로 저장합니다.")
+        print("[안내] GEMINI_KEY가 없어 기본 설명으로 저장합니다.")
 
     d = load_data()
+    results = judge_all(d)
+    bt, _ = backtest(d)
     done = {} if (args.force or args.dry_run) else today_hashes()
     rows = []
     for r in ROUTES:
         route = r["route"]
-        res_hash = hashlib.sha1(build_facts(judge_route(d, route))[0].encode()).hexdigest()[:12]
-        if done.get(route, (None, None)) == (res_hash, "gemini"):
+        row = explain_route(d, route, None, results, bt, use_llm=False)   # 지문 계산용 (AI 호출 없음)
+        if done.get(route, (None, None)) == (row["facts_hash"], "gemini"):
             print(f"[{CITY[route]}] 근거가 오늘 만든 것과 같아 건너뜀")
             continue
-        row = explain_route(d, route, key, use_llm=not args.no_llm)
+        if not args.no_llm and key:
+            row = explain_route(d, route, key, results, bt)
         rows.append(row)
         mark = "AI·검증 통과" if row["source"] == "gemini" else (
-            f"템플릿 (AI 검증 실패: {row['bad_numbers']})" if row["raw"] else "템플릿")
+            f"기본 설명 (AI 검증 실패: {row['bad_numbers']})" if row["raw"] else "기본 설명")
         print(f"\n[{CITY[route]}] {row['verdict']} · {mark}" + (f" · {row['model']}" if row["model"] else ""))
         print("  " + row["headline"])
-        for p in row["points"]:
-            print("   -", p)
-        print("  ※", row["caution"])
+        for p in row["points"]["items"]:
+            print(f"   - [{p['section']} · 신뢰 {p['confidence']}] {p['text']}")
+        print(f"  ※ {row['caution']}")
+        print(f"  설명 종합 신뢰도: {row['points']['overall']} — " + " / ".join(row["points"]["why"]))
         if row["raw"] and row["source"] != "gemini":
             print("  [AI 원문]", row["raw"][:300])
         time.sleep(1)
