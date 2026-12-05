@@ -5,9 +5,11 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
+import destinations as dest
 from analyze import CITY, KST, backtest, judge_all, load_data, position_text
+from collect import SERP_OUTBOUND, SERP_RETURN
 from db import load_env
 
 st.set_page_config(page_title="언제살래 · FareWhy", page_icon="✈️", layout="wide")
@@ -42,6 +44,54 @@ def won(x):
 # 헤더 ----------------------------------------------------------------------
 st.title("✈️ 언제살래")
 st.caption("인천 출발 6개 노선의 항공권을 '지금 살까, 기다릴까'로 판단하고 근거를 보여줍니다.")
+
+TODAY = datetime.now(KST).date()
+TRIP_START, TRIP_END = date.fromisoformat(SERP_OUTBOUND), date.fromisoformat(SERP_RETURN)
+
+
+def holiday_line(items, limit=3):
+    if not items:
+        return "없음"
+    shown = ", ".join(f"{d.month}/{d.day} {ko}" for d, ko, _ in items[:limit])
+    return shown + (f" 외 {len(items) - limit}건" if len(items) > limit else "")
+
+
+def festival_lines(items):
+    return [f"{name} ({when}) — {memo}" for _, name, when, memo in items]
+
+
+# 관심 여행지 (주소에 저장되어 즐겨찾기하면 다음에도 유지) ------------------------
+saved = [x for x in st.query_params.get("fav", "").split(",") if x in by_route]
+with st.sidebar:
+    st.header("⭐ 관심 여행지")
+    favs = st.multiselect("앱을 열면 바로 볼 여행지", list(by_route), default=saved,
+                          format_func=lambda x: CITY[x])
+    st.caption("고른 뒤 이 페이지를 즐겨찾기하면 다음에도 그대로 열려요.")
+if favs != saved:
+    st.query_params["fav"] = ",".join(favs)
+
+if favs:
+    st.subheader("⭐ 내 관심 여행지")
+    st.caption(f"여행 일정 {TRIP_START.month}/{TRIP_START.day}~{TRIP_END.month}/{TRIP_END.day} 기준 · "
+               "다가오는 일정은 오늘부터 60일")
+    cols = st.columns(min(len(favs), 3))
+    for i, fr in enumerate(favs):
+        b = dest.briefing(fr, TODAY, TRIP_START, TRIP_END)
+        jr = by_route[fr]
+        with cols[i % len(cols)].container(border=True):
+            st.markdown(f"#### {b['city']}")
+            st.markdown(f"**{jr['verdict']}** · 왕복 {won(jr.get('current'))}")
+            st.markdown(f"🌡️ {b['climate'] or '기후 데이터 없음 (climate.json 필요)'}")
+            st.markdown(f"☀️ 낮 길이 {b['daylight']['text']} — {b['daylight']['compare']}")
+            st.markdown(f"🎌 여행 기간 앞뒤 현지 공휴일: {holiday_line(b['trip_holidays'])}")
+            st.markdown(f"📅 다가오는 현지 공휴일: {holiday_line(b['soon_holidays'])}")
+            fests = {f[1]: f for f in b["trip_festivals"] + b["soon_festivals"]}.values()
+            for line in festival_lines(list(fests)):
+                st.markdown(f"🎉 {line}")
+    st.divider()
+else:
+    st.info("왼쪽 사이드바(모바일은 왼쪽 위 ›)에서 관심 여행지를 고르면 날씨·낮 길이·공휴일·축제를 "
+            "앱을 열 때 바로 보여드려요.")
 
 # 전체 요약 ----------------------------------------------------------------
 st.subheader("오늘의 판단")
@@ -119,6 +169,64 @@ with right:
             tooltip=[alt.Tooltip("run:T", title="수집", format="%m/%d %H:%M"),
                      alt.Tooltip("price:Q", title="가격", format=",")],
         ).properties(height=220), width="stretch")
+
+st.divider()
+
+# 여행지 정보 ----------------------------------------------------------------
+st.subheader(f"여행지 정보 · {CITY[route]}")
+info_l, info_r = st.columns([1, 1])
+with info_l:
+    b = dest.briefing(route, TODAY, TRIP_START, TRIP_END)
+    st.markdown(f"**여행 기간 ({TRIP_START.month}/{TRIP_START.day}~{TRIP_END.month}/{TRIP_END.day})**")
+    st.markdown(f"- 🌡️ {b['climate'] or '기후 데이터 없음 (climate.json 필요)'}")
+    st.markdown(f"- ☀️ 낮 길이 {b['daylight']['text']} (서울 {b['daylight']['seoul_text']}) — "
+                f"{b['daylight']['compare']}")
+    st.markdown(f"- 🎌 여행 기간 앞뒤 현지 공휴일: {holiday_line(b['trip_holidays'], 5)}")
+    year_hol = dest.local_holidays(route, TODAY, TODAY + timedelta(days=365))
+    if year_hol:
+        st.markdown("**앞으로 1년 현지 공휴일**")
+        st.dataframe(pd.DataFrame([{"날짜": d_, "공휴일": ko, "원래 이름": en} for d_, ko, en in year_hol]),
+                     hide_index=True, width="stretch", height=240)
+    fest_all = dest.FESTIVALS.get(route, [])
+    if fest_all:
+        st.markdown("**주요 축제·행사**")
+        for line in festival_lines(fest_all):
+            st.markdown(f"- 🎉 {line}")
+with info_r:
+    months = dest.climate().get(route, {}).get("months", {})
+    seoul = dest.climate().get("SEOUL", {}).get("months", {})
+    if months:
+        rows = []
+        for m in range(1, 13):
+            c = months.get(str(m))
+            if not c:
+                continue
+            rows += [{"월": m, "구분": f"{CITY[route]} 최고", "기온": c["tmax"]},
+                     {"월": m, "구분": f"{CITY[route]} 최저", "기온": c["tmin"]}]
+            if seoul.get(str(m)):
+                rows.append({"월": m, "구분": "서울 최고", "기온": seoul[str(m)]["tmax"]})
+        tdf = pd.DataFrame(rows)
+        st.markdown("**월별 평년 기온** (점선: 여행 월)")
+        chart = alt.Chart(tdf).mark_line(point=True).encode(
+            x=alt.X("월:O", title=None),
+            y=alt.Y("기온:Q", title="℃"),
+            color=alt.Color("구분:N", legend=alt.Legend(orient="bottom", title=None)),
+            strokeDash=alt.condition(alt.datum.구분 == "서울 최고", alt.value([4, 3]), alt.value([1, 0])),
+            tooltip=["월", "구분", alt.Tooltip("기온:Q", format=".1f")],
+        )
+        trip_rule = alt.Chart(pd.DataFrame([{"월": TRIP_START.month}])).mark_rule(strokeDash=[4, 4]).encode(x="월:O")
+        st.altair_chart(alt.layer(chart, trip_rule).properties(height=260), width="stretch")
+        table = pd.DataFrame([{
+            "월": m,
+            "최고/최저(℃)": f"{months[str(m)]['tmax']:.0f} / {months[str(m)]['tmin']:.0f}",
+            "비 오는 날": f"{months[str(m)]['rain_days']:.0f}일",
+            "낮 길이": dest.hm(dest.day_length(dest.DEST[route]['lat'], date(TODAY.year, m, 15))),
+        } for m in range(1, 13) if str(m) in months])
+        st.dataframe(table, hide_index=True, width="stretch", height=250)
+    else:
+        st.info("기후 데이터가 아직 없어요. load_climate.py를 한 번 실행해 climate.json을 올려 주세요.")
+st.caption("기후: Open-Meteo 과거 날씨(CC BY 4.0) 2016~2025년 평균 · 낮 길이: 위도 기반 계산(매월 15일) · "
+           "공휴일: python-holidays · 축제 시기는 해마다 달라질 수 있어 공식 발표를 확인하세요.")
 
 st.divider()
 
