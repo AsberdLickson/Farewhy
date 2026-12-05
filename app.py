@@ -318,7 +318,8 @@ else:
         st.caption(f"AI 설명 ({x['model']}) · {x['day']} 생성 · "
                    "설명 속 숫자가 모두 수집 데이터와 일치하는지 자동 검증을 통과했어요.")
     else:
-        why = (" AI 설명이 자동 검증(숫자·판단 일치)을 통과하지 못해 기본 설명을 보여줘요." if x.get("bad_numbers") else "")
+        why = (" AI 설명이 자동 검증(숫자·판단 일치)을 통과하지 못해 기본 설명을 보여줘요." if x.get("bad_numbers")
+               else " AI 서버가 응답하지 않아 기본 설명을 보여줘요." if str(x.get("raw") or "").startswith("오류:") else "")
         st.caption(f"기본 설명 · {x['day']} 생성.{why}")
     if x["day"] != datetime.now(KST).date():
         st.caption(f"마지막 설명은 {x['day']} 기준이에요. 판단 카드와 날짜가 다를 수 있어요.")
