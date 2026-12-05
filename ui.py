@@ -55,11 +55,12 @@ def style_verdict(v):
 
 
 def style_position(v):
-    if "싼 편" in v:
-        return f"color: {GOOD}; font-weight: 600"
+    # '비싼 편' 안에 '싼 편'이 들어 있으므로 반드시 '비싼 편'을 먼저 확인
     if "비싼 편" in v:
-        return f"color: {BAD}; font-weight: 600"
-    return ""
+        return _cell(BAD_BG, BAD)
+    if "싼 편" in v:
+        return _cell(GOOD_BG, GOOD)
+    return f"color: {MUTED}"
 
 
 def style_summary(df):
@@ -114,10 +115,20 @@ def climate_band(route, trip_month, height=170, compact=False):
     labels_lo = alt.Chart(trip).mark_text(dy=14, color="#191919").encode(
         x=x, y="최저:Q", text=alt.Text("최저:Q", format=".0f"))
     rule = alt.Chart(trip).mark_rule(color=AXIS, strokeDash=[3, 3]).encode(x=x)
-    layers = [rule, band, hi, lo, pts, pts_lo, labels, labels_lo]
+    # 선 이름을 선 옆에 직접 표시 (1월 쪽)
+    first = df[df["월"] == df["월"].min()]
+    name_hi = alt.Chart(first).mark_text(align="left", dx=4, dy=-10, fontSize=11, color=ORANGE,
+                                         fontWeight="bold").encode(x=x, y="최고:Q", text=alt.value("평균 최고기온"))
+    name_lo = alt.Chart(first).mark_text(align="left", dx=4, dy=12, fontSize=11, color="#c4501c").encode(
+        x=x, y="최저:Q", text=alt.value("평균 최저기온"))
+    layers = [rule, band, hi, lo, pts, pts_lo, labels, labels_lo, name_hi, name_lo]
     if not compact and df["서울 최고"].notna().any():
         layers.insert(1, alt.Chart(df).mark_line(color=MUTED, strokeDash=[4, 3], strokeWidth=1.5).encode(
             x=x, y="서울 최고:Q", tooltip=[alt.Tooltip("서울 최고:Q", format=".1f", title="서울 최고 ℃")]))
+        mid = df[df["월"] == 7]
+        if not mid.empty:
+            layers.append(alt.Chart(mid).mark_text(dy=14, fontSize=10, color=MUTED).encode(
+                x=x, y="서울 최고:Q", text=alt.value("서울 최고기온")))
     return alt.layer(*layers).properties(height=height)
 
 
@@ -136,24 +147,38 @@ def rain_bars(route, trip_month, height=150):
     ).properties(height=height)
 
 
-def daylight_line(route, trip_month, height=150):
-    df = _climate_rows(route)
-    if df.empty:
-        df = pd.DataFrame([{"월": m, "낮 길이": round(dest.day_length(dest.DEST[route]["lat"], date(2026, m, 15)), 2),
-                            "서울 낮 길이": round(dest.day_length(dest.SEOUL["lat"], date(2026, m, 15)), 2)}
-                           for m in range(1, 13)])
-    long = df.melt(id_vars=["월"], value_vars=["낮 길이", "서울 낮 길이"], var_name="구분", value_name="시간")
-    long["구분"] = long["구분"].map({"낮 길이": dest.DEST[route]["city"], "서울 낮 길이": "서울"})
+def daylight_line(route, trip_month, height=190):
+    """월별 낮 시간 띠: 일출~일몰 (노랑) + 서울 일출·일몰 (회색 점선)."""
+    info = dest.DEST[route]
+    rows = []
+    for m in range(1, 13):
+        d_ = date(2026, m, 15)
+        r_, s_ = dest.sun_times(info["lat"], info["lon"], info["tz"], d_)
+        sr, ss = dest.sun_times(dest.SEOUL["lat"], dest.SEOUL["lon"], dest.SEOUL["tz"], d_)
+        rows.append({"월": m, "일출": r_, "일몰": s_, "서울 일출": sr, "서울 일몰": ss,
+                     "일출 시각": dest.clock(r_), "일몰 시각": dest.clock(s_),
+                     "낮 길이": dest.hm(s_ - r_), "서울": f"{dest.clock(sr)}~{dest.clock(ss)}"})
+    df = pd.DataFrame(rows)
     x = alt.X("월:O", title=None, axis=alt.Axis(labelAngle=0, labelExpr="datum.value + '월'", labelColor=MUTED))
-    line = alt.Chart(long).mark_line(strokeWidth=2, point=alt.OverlayMarkDef(size=40)).encode(
-        x=x, y=alt.Y("시간:Q", title="낮 길이(시간)", scale=alt.Scale(zero=False),
-                     axis=alt.Axis(gridColor=GRID, labelColor=MUTED, tickCount=4)),
-        color=alt.Color("구분:N", scale=alt.Scale(range=[YELLOW, MUTED]),
-                        legend=alt.Legend(orient="top", title=None)),
-        strokeDash=alt.StrokeDash("구분:N", scale=alt.Scale(range=[[1, 0], [4, 3]]), legend=None),
-        tooltip=["구분:N", alt.Tooltip("시간:Q", format=".1f", title="시간")])
-    rule = alt.Chart(pd.DataFrame([{"월": trip_month}])).mark_rule(color=AXIS, strokeDash=[3, 3]).encode(x=x)
-    return alt.layer(rule, line).properties(height=height)
+    y = alt.Y("일출:Q", title="현지 시각", scale=alt.Scale(domain=[4, 21]),
+              axis=alt.Axis(values=[6, 9, 12, 15, 18], labelExpr="datum.value + '시'",
+                            gridColor=GRID, labelColor=MUTED))
+    tip = ["월:O", "일출 시각:N", "일몰 시각:N", "낮 길이:N", alt.Tooltip("서울:N", title="서울 일출~일몰")]
+    band = alt.Chart(df).mark_area(color=YELLOW, opacity=0.35).encode(x=x, y=y, y2="일몰:Q", tooltip=tip)
+    edge_r = alt.Chart(df).mark_line(color=YELLOW, strokeWidth=2).encode(x=x, y="일출:Q", tooltip=tip)
+    edge_s = alt.Chart(df).mark_line(color="#c47f00", strokeWidth=2).encode(x=x, y="일몰:Q", tooltip=tip)
+    seoul_r = alt.Chart(df).mark_line(color=MUTED, strokeDash=[4, 3], strokeWidth=1.2).encode(x=x, y="서울 일출:Q")
+    seoul_s = alt.Chart(df).mark_line(color=MUTED, strokeDash=[4, 3], strokeWidth=1.2).encode(x=x, y="서울 일몰:Q")
+    trip = df[df["월"] == trip_month]
+    t_r = alt.Chart(trip).mark_text(dy=12, fontWeight="bold", color="#191919").encode(x=x, y="일출:Q", text="일출 시각:N")
+    t_s = alt.Chart(trip).mark_text(dy=-10, fontWeight="bold", color="#191919").encode(x=x, y="일몰:Q", text="일몰 시각:N")
+    first = df[df["월"] == 1]
+    n_r = alt.Chart(first).mark_text(align="left", dx=4, dy=12, fontSize=11, color="#8a5a00").encode(
+        x=x, y="일출:Q", text=alt.value("일출"))
+    n_s = alt.Chart(first).mark_text(align="left", dx=4, dy=-10, fontSize=11, color="#8a5a00").encode(
+        x=x, y="일몰:Q", text=alt.value("일몰"))
+    rule = alt.Chart(trip).mark_rule(color=AXIS, strokeDash=[3, 3]).encode(x=x)
+    return alt.layer(rule, band, seoul_r, seoul_s, edge_r, edge_s, t_r, t_s, n_r, n_s).properties(height=height)
 
 
 # 일정 시각화 ----------------------------------------------------------------
