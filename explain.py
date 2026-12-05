@@ -146,12 +146,13 @@ def call_gemini(facts_text, key):
             tried.append(f"{model}:{r.status_code}")
             if r.status_code == 404:
                 continue
-            if r.status_code == 429:          # 분당 한도 → 잠시 쉬었다 다시
-                time.sleep(20)
+            if r.status_code in (429, 500, 502, 503, 504):
+                # 429 = 분당 한도, 5xx = 구글 서버 혼잡 → 잠시 쉬었다 한 번 더
+                time.sleep(20 if r.status_code == 429 else 8)
                 r = requests.post(f"{GEMINI_URL}/models/{model}:generateContent",
                                   headers={"x-goog-api-key": key}, json=body, timeout=60)
-                if r.status_code == 429:      # 그래도 한도 초과면 다음 모델(Flash-Lite)로
-                    tried.append(f"{model}:429")
+                if r.status_code in (429, 500, 502, 503, 504):   # 그래도 안 되면 다음 모델(Flash-Lite)로
+                    tried.append(f"{model}:{r.status_code}")
                     continue
             r.raise_for_status()
             text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
@@ -246,7 +247,8 @@ def main():
             row = explain_route(d, route, key, results, bt)
         rows.append(row)
         mark = "AI·검증 통과" if row["source"] == "gemini" else (
-            f"기본 설명 (AI 검증 실패: {row['bad_numbers']})" if row["raw"] else "기본 설명")
+            ("기본 설명 (AI 호출 실패: " + row["raw"][4:60] + ")") if str(row["raw"]).startswith("오류:")
+            else f"기본 설명 (AI 검증 실패: {row['bad_numbers']})" if row["raw"] else "기본 설명")
         print(f"\n[{CITY[route]}] {row['verdict']} · {mark}" + (f" · {row['model']}" if row["model"] else ""))
         print("  " + row["headline"])
         for p in row["points"]["items"]:
