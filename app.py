@@ -283,7 +283,14 @@ else:
         if isinstance(pts, dict):                     # 관점별 설명 (새 형식)
             items, overall, why = pts.get("items", []), pts.get("overall"), pts.get("why", [])
             st.markdown(f"**설명 종합 신뢰도** {CONF_CHIP.get(overall, overall)}")
-            st.caption("신뢰도는 AI가 아니라 데이터 양·신선도·검증 표본 수로 계산해요: " + " · ".join(why))
+            limit_words = ("불가", "짧음", "적음", "끊김")
+            good = [w for w in why if not any(k in w for k in limit_words)]
+            bad = [w for w in why if any(k in w for k in limit_words)]
+            st.caption("신뢰도는 AI가 아니라 데이터 양·신선도·검증 표본 수로 코드가 계산해요.")
+            if good:
+                st.markdown(":green[✔ 믿을 수 있는 근거] — " + " · ".join(good))
+            if bad:
+                st.markdown(":orange[⚠ 이 설명의 한계] — " + " · ".join(bad))
             groups = {}
             for it in items:
                 groups.setdefault(it["section"], []).append(it)
