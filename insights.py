@@ -85,7 +85,8 @@ def build(d, res, results, bt, today, trip_start, trip_end):
     conf["판단 이유"] = "높음"
 
     # 가격 위치
-    sec["가격 위치"].append(f"현재 왕복 최저가 {cur:,}원 (대상 일정 {res['outbound']}~{res['return']})")
+    md = lambda x: f"{int(str(x)[5:7])}/{int(str(x)[8:10])}"
+    sec["가격 위치"].append(f"현재 왕복 최저가 {cur:,}원 (대상 일정 {md(res['outbound'])}~{md(res['return'])}, 출발까지 {res['days_left']}일)")
     if pct is not None:
         sec["가격 위치"].append(f"최근 {n_hist}일 가격 중 {position_text(pct)} · 최저 {res['low_60']:,}원, 최고 {res['high_60']:,}원")
     lo, hi = res.get("typical_low"), res.get("typical_high")
@@ -162,6 +163,8 @@ def build(d, res, results, bt, today, trip_start, trip_end):
                 sec["대안"].append(f"여행 기간 출발 편도 최저 {int(trip_p['price'].min()):,}원")
     if res.get("oneway_now"):
         sec["대안"].append(f"편도 최저가 직전 수집 대비 {res['oneway_change']:+.1f}%")
+    if sec["대안"]:
+        sec["대안"].append("대안 가격은 편도 캐시 가격이라 위의 왕복 가격과 직접 비교할 수 없고, 실제 예약가와 다를 수 있음")
     conf["대안"] = "보통"
 
     # 여행 정보
