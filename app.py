@@ -275,10 +275,36 @@ if rep.empty:
     st.info("아직 생성된 설명이 없습니다. 수집 후 explain.py가 실행되면 여기에 표시됩니다.")
 else:
     x = rep.iloc[-1]
+    pts = x["points"]
+    CONF_CHIP = {"높음": ":green-background[신뢰 높음]", "보통": ":orange-background[신뢰 보통]",
+                 "낮음": ":gray-background[신뢰 낮음]"}
     with st.container(border=True):
         st.markdown(f"#### {x['headline']}")
-        for p in (x["points"] or []):
-            st.markdown(f"- {p}")
+        if isinstance(pts, dict):                     # 관점별 설명 (새 형식)
+            items, overall, why = pts.get("items", []), pts.get("overall"), pts.get("why", [])
+            st.markdown(f"**설명 종합 신뢰도** {CONF_CHIP.get(overall, overall)}")
+            st.caption("신뢰도는 AI가 아니라 데이터 양·신선도·검증 표본 수로 계산해요: " + " · ".join(why))
+            groups = {}
+            for it in items:
+                groups.setdefault(it["section"], []).append(it)
+            first = ["판단 이유", "가격 위치", "최근 흐름"]
+
+            def show(sec_name, its):
+                st.markdown(f"**{sec_name}** {CONF_CHIP.get(its[0]['confidence'], '')}")
+                for it in its:
+                    st.markdown(f"- {it['text']}")
+
+            for k in first:
+                if k in groups:
+                    show(k, groups[k])
+            rest = [k for k in groups if k not in first]
+            if rest:
+                with st.expander("더 자세한 이유 보기 (" + " · ".join(rest) + ")"):
+                    for k in rest:
+                        show(k, groups[k])
+        else:                                         # 예전 형식
+            for p_ in (pts or []):
+                st.markdown(f"- {p_}")
         if x.get("caution"):
             st.caption(f"※ {x['caution']}")
     if x["source"] == "gemini":
