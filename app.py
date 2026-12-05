@@ -80,10 +80,16 @@ def climate_metrics(route, month, d_):
     c = dest.month_climate(route, month)
     dl = dest.daylight_summary(route, d_)
     m1, m2, m3 = st.columns(3)
-    m1.metric(f"{month}월 최고/최저", f"{c['tmax']:.0f}° / {c['tmin']:.0f}°" if c else "-")
-    m2.metric("비 오는 날", f"{c['rain_days']:.0f}일" if c else "-",
-              f"강수 {c['precip']:.0f}mm" if c else None, delta_color="off")
-    m3.metric("낮 길이", dl["text"].replace("시간 ", "h ").replace("분", "m"), dl["compare"], delta_color="off")
+    with m1:
+        st.metric(f"{month}월 평균 최고/최저", f"{c['tmax']:.0f}° / {c['tmin']:.0f}°" if c else "-")
+        st.caption("낮 최고 / 아침 최저 기온")
+    with m2:
+        st.metric("비 오는 날", f"{c['rain_days']:.0f}일" if c else "-")
+        if c:
+            st.caption(f"한 달 강수량 {c['precip']:.0f}mm")
+    with m3:
+        st.metric("일출 → 일몰", f"{dl['sunrise']} → {dl['sunset']}")
+        st.caption(f"낮 {dl['text']} · {dl['compare']}")
 
 
 def event_chips(trip_hol, soon_hol, fests):
@@ -166,7 +172,8 @@ with left:
     c1.metric("왕복 현재가", won(r.get("current")),
               f"{r['change_7d']:+.1f}% (7일)" if r.get("change_7d") is not None else None,
               delta_color="inverse")
-    c2.metric("최근 60일 위치", position_text(r.get("pct")))
+    pos = position_text(r.get("pct"))
+    c2.metric(f"최근 60일 위치 · {pos.split('(')[-1].rstrip(')') if '(' in pos else ''}", pos.split(" (")[0])
     if r.get("oneway_now"):
         chg = r["oneway_change"]
         st.metric("편도 최저가 (12~2월, Travelpayouts)", won(r["oneway_now"]),
@@ -233,7 +240,7 @@ with info_r:
         band = ui.climate_band(route, TRIP_START.month, height=230)
         if band is not None:
             st.altair_chart(band, width="stretch")
-            st.caption("주황 띠: 월평균 최저~최고 기온 · 회색 점선: 서울 최고기온 · 강조 점: 여행 월")
+            st.caption("위쪽 선: 한 달 평균 최고기온(낮) · 아래쪽 선: 평균 최저기온(아침) · 사이의 띠: 하루 기온 변화 폭 · 회색 점선: 서울 최고기온 · 점과 숫자: 여행 월")
         else:
             st.info("기후 데이터가 아직 없어요. load_climate.py로 climate.json을 만들어 올려 주세요.")
     with t2:
@@ -243,7 +250,7 @@ with info_r:
             st.caption("진한 막대: 여행 월 · 비 오는 날 = 하루 1mm 이상")
     with t3:
         st.altair_chart(ui.daylight_line(route, TRIP_START.month), width="stretch")
-        st.caption("매월 15일 기준 일출~일몰 시간")
+        st.caption("노란 띠: 해가 떠 있는 시간(일출~일몰, 현지 시각) · 회색 점선: 서울의 일출·일몰 · 매월 15일 기준")
 
 tl = ui.year_timeline(route, TODAY)
 if tl is not None:
