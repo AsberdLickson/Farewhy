@@ -3,5 +3,6 @@
 
 # API 테스트 응답 저장 파일
 *.json
+!climate.json
 
 __pycache__/
