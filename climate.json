@@ -1,0 +1,542 @@
+{
+ "_source": "Open-Meteo 과거 날씨 (CC BY 4.0), 2016~2025년 평균",
+ "ICN-TYO": {
+  "city": "도쿄",
+  "months": {
+   "1": {
+    "tmax": 9.2,
+    "tmin": -0.1,
+    "precip": 51.5,
+    "rain_days": 4.9
+   },
+   "2": {
+    "tmax": 10.5,
+    "tmin": 0.9,
+    "precip": 50.8,
+    "rain_days": 6.7
+   },
+   "3": {
+    "tmax": 14.5,
+    "tmin": 4.7,
+    "precip": 143.5,
+    "rain_days": 12.1
+   },
+   "4": {
+    "tmax": 18.9,
+    "tmin": 9.6,
+    "precip": 134.6,
+    "rain_days": 11.6
+   },
+   "5": {
+    "tmax": 23.1,
+    "tmin": 14.4,
+    "precip": 154.1,
+    "rain_days": 12.0
+   },
+   "6": {
+    "tmax": 26.3,
+    "tmin": 18.8,
+    "precip": 192.3,
+    "rain_days": 14.8
+   },
+   "7": {
+    "tmax": 30.4,
+    "tmin": 23.1,
+    "precip": 177.8,
+    "rain_days": 15.8
+   },
+   "8": {
+    "tmax": 31.8,
+    "tmin": 24.4,
+    "precip": 139.7,
+    "rain_days": 14.3
+   },
+   "9": {
+    "tmax": 27.8,
+    "tmin": 20.9,
+    "precip": 207.8,
+    "rain_days": 15.5
+   },
+   "10": {
+    "tmax": 21.6,
+    "tmin": 14.3,
+    "precip": 200.9,
+    "rain_days": 13.0
+   },
+   "11": {
+    "tmax": 16.7,
+    "tmin": 8.1,
+    "precip": 83.0,
+    "rain_days": 8.6
+   },
+   "12": {
+    "tmax": 11.5,
+    "tmin": 2.3,
+    "precip": 55.7,
+    "rain_days": 6.7
+   }
+  }
+ },
+ "ICN-OSA": {
+  "city": "오사카",
+  "months": {
+   "1": {
+    "tmax": 9.1,
+    "tmin": 1.0,
+    "precip": 50.0,
+    "rain_days": 6.1
+   },
+   "2": {
+    "tmax": 9.9,
+    "tmin": 1.2,
+    "precip": 62.4,
+    "rain_days": 6.9
+   },
+   "3": {
+    "tmax": 14.1,
+    "tmin": 4.5,
+    "precip": 110.0,
+    "rain_days": 10.6
+   },
+   "4": {
+    "tmax": 19.0,
+    "tmin": 9.4,
+    "precip": 148.2,
+    "rain_days": 9.8
+   },
+   "5": {
+    "tmax": 23.1,
+    "tmin": 14.3,
+    "precip": 189.1,
+    "rain_days": 11.6
+   },
+   "6": {
+    "tmax": 26.7,
+    "tmin": 19.0,
+    "precip": 236.9,
+    "rain_days": 14.1
+   },
+   "7": {
+    "tmax": 31.0,
+    "tmin": 24.3,
+    "precip": 240.9,
+    "rain_days": 16.0
+   },
+   "8": {
+    "tmax": 32.8,
+    "tmin": 25.5,
+    "precip": 159.9,
+    "rain_days": 13.4
+   },
+   "9": {
+    "tmax": 29.3,
+    "tmin": 21.9,
+    "precip": 212.5,
+    "rain_days": 14.7
+   },
+   "10": {
+    "tmax": 22.9,
+    "tmin": 14.8,
+    "precip": 192.9,
+    "rain_days": 11.1
+   },
+   "11": {
+    "tmax": 17.2,
+    "tmin": 8.3,
+    "precip": 74.4,
+    "rain_days": 7.3
+   },
+   "12": {
+    "tmax": 11.5,
+    "tmin": 3.2,
+    "precip": 56.2,
+    "rain_days": 6.6
+   }
+  }
+ },
+ "ICN-FUK": {
+  "city": "후쿠오카",
+  "months": {
+   "1": {
+    "tmax": 9.1,
+    "tmin": 3.2,
+    "precip": 78.1,
+    "rain_days": 10.8
+   },
+   "2": {
+    "tmax": 10.0,
+    "tmin": 3.2,
+    "precip": 88.2,
+    "rain_days": 10.7
+   },
+   "3": {
+    "tmax": 14.3,
+    "tmin": 6.5,
+    "precip": 128.3,
+    "rain_days": 11.6
+   },
+   "4": {
+    "tmax": 18.6,
+    "tmin": 10.5,
+    "precip": 152.4,
+    "rain_days": 10.8
+   },
+   "5": {
+    "tmax": 22.8,
+    "tmin": 14.7,
+    "precip": 168.0,
+    "rain_days": 11.6
+   },
+   "6": {
+    "tmax": 25.8,
+    "tmin": 19.4,
+    "precip": 240.2,
+    "rain_days": 15.5
+   },
+   "7": {
+    "tmax": 30.2,
+    "tmin": 23.9,
+    "precip": 257.5,
+    "rain_days": 18.6
+   },
+   "8": {
+    "tmax": 31.6,
+    "tmin": 24.9,
+    "precip": 232.7,
+    "rain_days": 15.6
+   },
+   "9": {
+    "tmax": 27.7,
+    "tmin": 21.6,
+    "precip": 235.7,
+    "rain_days": 16.5
+   },
+   "10": {
+    "tmax": 22.3,
+    "tmin": 15.8,
+    "precip": 108.1,
+    "rain_days": 11.3
+   },
+   "11": {
+    "tmax": 17.2,
+    "tmin": 10.0,
+    "precip": 83.5,
+    "rain_days": 8.4
+   },
+   "12": {
+    "tmax": 11.2,
+    "tmin": 5.1,
+    "precip": 72.9,
+    "rain_days": 10.2
+   }
+  }
+ },
+ "ICN-TPE": {
+  "city": "타이베이",
+  "months": {
+   "1": {
+    "tmax": 19.2,
+    "tmin": 13.7,
+    "precip": 68.3,
+    "rain_days": 12.0
+   },
+   "2": {
+    "tmax": 19.9,
+    "tmin": 13.7,
+    "precip": 78.7,
+    "rain_days": 11.9
+   },
+   "3": {
+    "tmax": 22.7,
+    "tmin": 15.3,
+    "precip": 116.6,
+    "rain_days": 12.6
+   },
+   "4": {
+    "tmax": 25.9,
+    "tmin": 18.5,
+    "precip": 137.7,
+    "rain_days": 14.4
+   },
+   "5": {
+    "tmax": 28.8,
+    "tmin": 21.9,
+    "precip": 229.3,
+    "rain_days": 18.4
+   },
+   "6": {
+    "tmax": 31.3,
+    "tmin": 24.5,
+    "precip": 254.0,
+    "rain_days": 20.9
+   },
+   "7": {
+    "tmax": 33.0,
+    "tmin": 25.7,
+    "precip": 166.4,
+    "rain_days": 18.4
+   },
+   "8": {
+    "tmax": 32.7,
+    "tmin": 25.6,
+    "precip": 156.9,
+    "rain_days": 19.4
+   },
+   "9": {
+    "tmax": 31.1,
+    "tmin": 24.5,
+    "precip": 220.1,
+    "rain_days": 16.6
+   },
+   "10": {
+    "tmax": 27.5,
+    "tmin": 22.3,
+    "precip": 206.6,
+    "rain_days": 14.6
+   },
+   "11": {
+    "tmax": 24.6,
+    "tmin": 19.5,
+    "precip": 77.0,
+    "rain_days": 12.9
+   },
+   "12": {
+    "tmax": 20.4,
+    "tmin": 15.5,
+    "precip": 72.5,
+    "rain_days": 14.0
+   }
+  }
+ },
+ "ICN-BKK": {
+  "city": "방콕",
+  "months": {
+   "1": {
+    "tmax": 31.5,
+    "tmin": 22.3,
+    "precip": 23.4,
+    "rain_days": 3.9
+   },
+   "2": {
+    "tmax": 32.4,
+    "tmin": 23.5,
+    "precip": 35.0,
+    "rain_days": 6.2
+   },
+   "3": {
+    "tmax": 33.5,
+    "tmin": 25.9,
+    "precip": 44.8,
+    "rain_days": 7.7
+   },
+   "4": {
+    "tmax": 34.3,
+    "tmin": 26.9,
+    "precip": 84.2,
+    "rain_days": 11.8
+   },
+   "5": {
+    "tmax": 33.4,
+    "tmin": 26.6,
+    "precip": 178.6,
+    "rain_days": 20.8
+   },
+   "6": {
+    "tmax": 32.5,
+    "tmin": 26.0,
+    "precip": 151.7,
+    "rain_days": 23.7
+   },
+   "7": {
+    "tmax": 31.5,
+    "tmin": 25.5,
+    "precip": 207.4,
+    "rain_days": 26.1
+   },
+   "8": {
+    "tmax": 31.6,
+    "tmin": 25.4,
+    "precip": 192.8,
+    "rain_days": 25.9
+   },
+   "9": {
+    "tmax": 31.0,
+    "tmin": 25.0,
+    "precip": 296.7,
+    "rain_days": 27.1
+   },
+   "10": {
+    "tmax": 30.9,
+    "tmin": 24.4,
+    "precip": 244.8,
+    "rain_days": 22.6
+   },
+   "11": {
+    "tmax": 31.2,
+    "tmin": 23.6,
+    "precip": 82.3,
+    "rain_days": 10.6
+   },
+   "12": {
+    "tmax": 31.1,
+    "tmin": 22.4,
+    "precip": 19.2,
+    "rain_days": 4.1
+   }
+  }
+ },
+ "ICN-DAD": {
+  "city": "다낭",
+  "months": {
+   "1": {
+    "tmax": 23.9,
+    "tmin": 20.0,
+    "precip": 164.8,
+    "rain_days": 20.1
+   },
+   "2": {
+    "tmax": 24.4,
+    "tmin": 20.1,
+    "precip": 82.2,
+    "rain_days": 13.8
+   },
+   "3": {
+    "tmax": 26.9,
+    "tmin": 22.3,
+    "precip": 62.2,
+    "rain_days": 10.2
+   },
+   "4": {
+    "tmax": 29.7,
+    "tmin": 24.4,
+    "precip": 72.4,
+    "rain_days": 7.4
+   },
+   "5": {
+    "tmax": 31.7,
+    "tmin": 26.1,
+    "precip": 76.9,
+    "rain_days": 13.4
+   },
+   "6": {
+    "tmax": 33.7,
+    "tmin": 27.1,
+    "precip": 97.5,
+    "rain_days": 11.1
+   },
+   "7": {
+    "tmax": 32.9,
+    "tmin": 26.7,
+    "precip": 117.9,
+    "rain_days": 16.0
+   },
+   "8": {
+    "tmax": 33.1,
+    "tmin": 26.7,
+    "precip": 132.9,
+    "rain_days": 16.1
+   },
+   "9": {
+    "tmax": 30.7,
+    "tmin": 25.6,
+    "precip": 255.4,
+    "rain_days": 22.3
+   },
+   "10": {
+    "tmax": 28.2,
+    "tmin": 24.3,
+    "precip": 490.8,
+    "rain_days": 26.7
+   },
+   "11": {
+    "tmax": 26.6,
+    "tmin": 23.1,
+    "precip": 362.4,
+    "rain_days": 24.2
+   },
+   "12": {
+    "tmax": 24.3,
+    "tmin": 21.2,
+    "precip": 337.9,
+    "rain_days": 25.9
+   }
+  }
+ },
+ "SEOUL": {
+  "city": "서울",
+  "months": {
+   "1": {
+    "tmax": 2.0,
+    "tmin": -6.8,
+    "precip": 18.0,
+    "rain_days": 3.1
+   },
+   "2": {
+    "tmax": 4.7,
+    "tmin": -5.1,
+    "precip": 24.6,
+    "rain_days": 4.5
+   },
+   "3": {
+    "tmax": 11.6,
+    "tmin": 0.1,
+    "precip": 42.7,
+    "rain_days": 6.1
+   },
+   "4": {
+    "tmax": 17.7,
+    "tmin": 6.2,
+    "precip": 64.1,
+    "rain_days": 6.7
+   },
+   "5": {
+    "tmax": 22.6,
+    "tmin": 11.7,
+    "precip": 111.2,
+    "rain_days": 8.4
+   },
+   "6": {
+    "tmax": 27.0,
+    "tmin": 17.6,
+    "precip": 126.1,
+    "rain_days": 10.3
+   },
+   "7": {
+    "tmax": 29.2,
+    "tmin": 22.2,
+    "precip": 313.4,
+    "rain_days": 17.3
+   },
+   "8": {
+    "tmax": 29.4,
+    "tmin": 22.6,
+    "precip": 276.0,
+    "rain_days": 16.2
+   },
+   "9": {
+    "tmax": 25.3,
+    "tmin": 17.3,
+    "precip": 160.1,
+    "rain_days": 9.4
+   },
+   "10": {
+    "tmax": 18.6,
+    "tmin": 9.2,
+    "precip": 84.7,
+    "rain_days": 7.2
+   },
+   "11": {
+    "tmax": 11.2,
+    "tmin": 1.5,
+    "precip": 51.3,
+    "rain_days": 6.1
+   },
+   "12": {
+    "tmax": 3.1,
+    "tmin": -5.5,
+    "precip": 27.7,
+    "rain_days": 4.7
+   }
+  }
+ }
+}
