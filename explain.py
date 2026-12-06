@@ -52,6 +52,8 @@ SYSTEM_PROMPT = """너는 항공권 가격 판단의 '이유'를 설명하는 �
    한 문장에 사실 하나만 늘어놓지 말고, 사실이 판단에 어떤 의미인지 이어서 설명한다.
    예: '하루 평균 등락 폭이 4.2%라 며칠 사이에도 가격이 크게 바뀔 수 있어요'
 7. 신뢰가 '낮음'인 관점의 내용은 문장 안에서도 '데이터가 부족해 참고만 하세요'처럼 낮다는 걸 밝힌다.
+   신뢰 '보통'은 데이터 부족이 아니라 '과거 패턴·캐시 가격이라 단정할 수 없다'는 뜻이다. '보통'인 관점에 '데이터가 부족'이라고 쓰지 않는다.
+   신뢰 수준은 화면에 배지로 따로 붙으니 본문에 '(신뢰는 보통이에요)' 같은 말을 쓰지 않는다.
 8. caution에는 이 설명 전체에서 가장 조심해야 할 한계 하나를 쓴다. 환율 이야기는 쓰지 않는다.
 9. 모든 문장은 한국어 해요체(~예요, ~어요)로 쓴다.
 아래 JSON 형식으로만 답한다:
@@ -129,6 +131,19 @@ def _list_flash_models(key):
     return lite + flash
 
 
+class _Fail:
+    """응답 시간 초과·연결 끊김을 '서버 혼잡(503)'처럼 다루기 위한 가짜 응답."""
+    status_code = 503
+
+
+def _post(model, key, body):
+    try:
+        return requests.post(f"{GEMINI_URL}/models/{model}:generateContent",
+                             headers={"x-goog-api-key": key}, json=body, timeout=60)
+    except (requests.Timeout, requests.ConnectionError):
+        return _Fail()
+
+
 def call_gemini(facts_text, key):
     """(답변 dict, 모델 이름)을 돌려줍니다. 실패하면 예외."""
     body = {
@@ -141,16 +156,14 @@ def call_gemini(facts_text, key):
     tried = []
     for attempt in range(2):
         for model in dict.fromkeys(candidates):
-            r = requests.post(f"{GEMINI_URL}/models/{model}:generateContent",
-                              headers={"x-goog-api-key": key}, json=body, timeout=60)
+            r = _post(model, key, body)
             tried.append(f"{model}:{r.status_code}")
             if r.status_code == 404:
                 continue
             if r.status_code in (429, 500, 502, 503, 504):
                 # 429 = 분당 한도, 5xx = 구글 서버 혼잡 → 잠시 쉬었다 한 번 더
                 time.sleep(20 if r.status_code == 429 else 8)
-                r = requests.post(f"{GEMINI_URL}/models/{model}:generateContent",
-                                  headers={"x-goog-api-key": key}, json=body, timeout=60)
+                r = _post(model, key, body)
                 if r.status_code in (429, 500, 502, 503, 504):   # 그래도 안 되면 다음 모델(Flash-Lite)로
                     tried.append(f"{model}:{r.status_code}")
                     continue
@@ -212,7 +225,8 @@ def explain_route(d, route, key, results, bt, use_llm=True):
     if answer is None:
         answer = template_answer(res, sec)
     # 신뢰 수준은 AI 답과 상관없이 코드가 계산한 값으로 붙입니다
-    items = [{"section": p["section"], "text": p["text"], "confidence": conf.get(p["section"], "보통")}
+    items = [{"section": p["section"], "text": re.sub(r"\s*\([^)]*신뢰[^)]*\)", "", p["text"]).strip(),
+              "confidence": conf.get(p["section"], "보통")}
              for p in answer["points"]]
     row.update(headline=answer["headline"],
                points={"items": items, "overall": overall, "why": why},
@@ -226,6 +240,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-llm", action="store_true")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--only", default="", help="일부 노선만 (예: --only 오사카,방콕)")
     args = ap.parse_args()
 
     key = os.environ.get("GEMINI_KEY")
@@ -239,6 +254,8 @@ def main():
     rows = []
     for r in ROUTES:
         route = r["route"]
+        if args.only and CITY[route] not in args.only and route not in args.only:
+            continue
         row = explain_route(d, route, None, results, bt, use_llm=False)   # 지문 계산용 (AI 호출 없음)
         if done.get(route, (None, None)) == (row["facts_hash"], "gemini"):
             print(f"[{CITY[route]}] 근거가 오늘 만든 것과 같아 건너뜀")
