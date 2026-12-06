@@ -20,7 +20,10 @@ st.set_page_config(page_title="언제살래 · FareWhy",
 st.markdown(ui.CSS, unsafe_allow_html=True)
 try:
     if os.path.exists(ASSET("logo.png")):
-        st.logo(ASSET("logo.png"), icon_image=ASSET("mark.png"))
+        try:
+            st.logo(ASSET("logo.png"), icon_image=ASSET("mark.png"), size="large")
+        except TypeError:                     # size 옵션이 없는 버전
+            st.logo(ASSET("logo.png"), icon_image=ASSET("mark.png"))
 except Exception:
     pass
 
@@ -53,7 +56,10 @@ def won(x):
 
 # 헤더 ----------------------------------------------------------------------
 TODAY = datetime.now(KST).date()
+st.markdown('<div id="top" class="fw-anchor"></div>', unsafe_allow_html=True)
 st.markdown(ui.header_html(f"{TODAY.month}월 {TODAY.day}일 기준 · 인천 출발 6개 노선"), unsafe_allow_html=True)
+toc_main = st.container()          # 본문 위 목차 (내용은 페이지 끝에서 채움: 선택한 노선 이름이 들어가므로)
+toc_side = st.sidebar.container()  # 사이드바 목차
 TRIP_START, TRIP_END = date.fromisoformat(SERP_OUTBOUND), date.fromisoformat(SERP_RETURN)
 
 
@@ -185,6 +191,7 @@ if favs != saved:
     st.query_params["fav"] = ",".join(favs)
 
 # 오늘의 판단: 노선 카드 6개 ---------------------------------------------------
+st.markdown('<div id="today" class="fw-anchor"></div>', unsafe_allow_html=True)
 st.markdown('<p class="fw-section">TODAY</p>', unsafe_allow_html=True)
 st.subheader("오늘의 판단")
 counts = {v: sum(r_["verdict"] == v for r_ in results) for v in ("살 만함", "지켜보기", "기다리기")}
@@ -242,6 +249,7 @@ past = [int(v) for dd, v in zip(h["date"].dt.date, h["price"])
         if r.get("insight_day") is None or dd < r["insight_day"]][-WINDOW_DAYS:] if not h.empty else []
 cheap_cut, exp_cut = ui.zone_cuts(past)
 
+st.markdown('<div id="why" class="fw-anchor"></div>', unsafe_allow_html=True)
 st.markdown('<p class="fw-section">WHY</p>', unsafe_allow_html=True)
 st.subheader(f"왜 '{r['verdict']}'일까? · 인천 → {CITY[route]}")
 why_col, side_col = st.columns([3, 2], gap="large")
@@ -257,6 +265,7 @@ with side_col:
     c2.metric(f"60일 위치 · {pos.split('(')[-1].rstrip(')') if '(' in pos else ''}", pos.split(" (")[0])
 
     if past and r.get("current") and cheap_cut:
+        st.markdown('<div id="position" class="fw-anchor"></div>', unsafe_allow_html=True)
         st.markdown("**오늘 가격은 최근 60일 중 어디쯤?**")
         try:
             st.altair_chart(ui.position_gauge(past, r["current"], cheap_cut, exp_cut), width="stretch")
@@ -266,6 +275,7 @@ with side_col:
                    "빨강 구간이면서 구글도 '높음'이면 '기다리기'예요.")
 
         # 목표가: 예측이 아니라 '과거에 이 가격 이하였던 날이 얼마나 있었나'만 보여줍니다
+        st.markdown('<div id="target" class="fw-anchor"></div>', unsafe_allow_html=True)
         st.markdown("**내 목표가로 확인하기**")
         lo_, hi_ = min(past), max(past)
         step = 5000 if hi_ - lo_ > 50000 else 1000
@@ -295,6 +305,7 @@ with why_col:
     render_why(route, r)
 
 # 가격 추이 (인터랙티브) ---------------------------------------------------------
+st.markdown('<div id="chart" class="fw-anchor"></div>', unsafe_allow_html=True)
 st.markdown("**왕복 가격 추이** " + f":gray[({r['outbound']} ~ {r['return']} 일정, 매일 같은 일정으로 조회)]")
 if not h.empty:
     span = st.radio("기간", ["30일", "60일", "전체"], index=1, horizontal=True, key="span",
@@ -325,6 +336,7 @@ if len(ow) >= 2:
 st.divider()
 
 if favs:
+    st.markdown('<div id="mytrips" class="fw-anchor"></div>', unsafe_allow_html=True)
     st.markdown('<p class="fw-section">MY TRIPS</p>', unsafe_allow_html=True)
     st.subheader("⭐ 내 관심 여행지")
     st.caption(f"여행 일정 {TRIP_START.month}/{TRIP_START.day}~{TRIP_END.month}/{TRIP_END.day} 기준 · "
@@ -350,6 +362,7 @@ else:
             "앱을 열 때 바로 보여드려요.")
 
 # 여행지 정보 ----------------------------------------------------------------
+st.markdown('<div id="travel" class="fw-anchor"></div>', unsafe_allow_html=True)
 st.markdown('<p class="fw-section">TRAVEL</p>', unsafe_allow_html=True)
 st.subheader(f"여행지 정보 · {CITY[route]}")
 b = dest.briefing(route, TODAY, TRIP_START, TRIP_END)
@@ -395,6 +408,7 @@ st.caption("기후: Open-Meteo 과거 날씨(CC BY 4.0) 2016~2025년 평균 · �
 st.divider()
 
 # 백테스트 ------------------------------------------------------------------
+st.markdown('<div id="backtest" class="fw-anchor"></div>', unsafe_allow_html=True)
 with st.expander("판단 규칙은 얼마나 맞았을까? (과거 가격 이력으로 검증)"):
     if bt_summary:
         a, b = st.columns(2)
@@ -412,3 +426,21 @@ with st.expander("판단 규칙은 얼마나 맞았을까? (과거 가격 이력
 
 st.caption("가격은 구글 항공권(SerpApi)과 Travelpayouts 캐시 기준으로, 실제 예약 가격과 다를 수 있습니다. "
            "판단은 참고용이며 가격 하락을 보장하지 않습니다.")
+
+# 목차 (맨 위 칩 · 사이드바 목록 · 오른쪽 아래 '맨 위로') -----------------------------
+toc = [("today", "📋", "오늘의 판단", "6개 노선 카드"),
+       ("why", "💡", f"왜 '{r['verdict']}'일까?", f"{CITY[route]} · AI 설명과 신뢰도")]
+if past and r.get("current") and cheap_cut:
+    toc += [("position", "📍", "60일 중 위치", "오늘 가격이 싼 편인지"),
+            ("target", "🎯", "내 목표가", "그 가격 이하였던 날")]
+toc += [("chart", "📈", "가격 추이", "마우스로 날짜별 가격")]
+if favs:
+    toc += [("mytrips", "⭐", "내 관심 여행지", ", ".join(CITY[f] for f in favs))]
+toc += [("travel", "🌤️", "여행지 정보", f"{CITY[route]} 날씨·낮 길이·공휴일"),
+        ("backtest", "✅", "판단 규칙 검증", "과거에 얼마나 맞았나")]
+with toc_main:
+    st.markdown(ui.toc_chips_html(toc), unsafe_allow_html=True)
+with toc_side:
+    st.markdown(ui.toc_list_html(toc), unsafe_allow_html=True)
+    st.divider()
+st.markdown(ui.TO_TOP_HTML, unsafe_allow_html=True)

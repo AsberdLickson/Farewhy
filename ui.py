@@ -265,13 +265,44 @@ h1, h2, h3, h4, h5, h6, [data-testid="stMetricValue"], [data-testid="stMetricLab
   font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
                "Malgun Gothic", sans-serif !important;
 }
-.block-container { padding-top: 2.2rem; max-width: 1180px; }
+.block-container { padding-top: 4.6rem; max-width: 1180px; }   /* 위쪽 도구 막대에 머리말이 가리지 않게 */
+[data-testid="stMain"], section.main, html { scroll-behavior: smooth; }
+.fw-anchor { scroll-margin-top: 4.5rem; height: 0; }          /* 목차로 이동했을 때 도구 막대 아래에 오도록 */
+.fw-chips { display:flex; flex-wrap:wrap; gap:6px; margin: 14px 0 6px; }
+.fw-chips a { text-decoration:none !important; font-size:0.85rem; color:#1E1B4B !important; background:#fff;
+  border:1px solid #E4E4EE; padding:5px 12px; border-radius:999px; white-space:nowrap; }
+.fw-chips a:hover { border-color:#4338CA; color:#4338CA !important; background:#EEF0FF; }
+.fw-toc a { display:block; text-decoration:none !important; padding:7px 10px; border-radius:10px; margin:1px 0; }
+.fw-toc a:hover { background:#EEF0FF; }
+.fw-toc .t { font-size:0.92rem; font-weight:600; color:#1E1B4B; }
+.fw-toc .s { font-size:0.75rem; color:#6b6b80; margin-left:26px; display:block; }
+.fw-top { position:fixed; right:22px; bottom:84px; z-index:999; background:#4338CA; color:#fff !important;
+  text-decoration:none !important; font-size:0.85rem; font-weight:600; padding:9px 14px; border-radius:999px;
+  box-shadow:0 4px 14px rgba(30,27,75,.25); }
+.fw-top:hover { background:#3730A3; }
 h2, h3 { letter-spacing: -0.02em; }
 [data-testid="stMetricValue"] { font-size: 1.45rem; font-weight: 700; }
 [data-testid="stVerticalBlockBorderWrapper"] { background: #ffffff; border-radius: 14px; }
 .fw-section { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; color: #6366F1; margin: 0 0 2px; }
 </style>
 """
+
+
+def toc_chips_html(toc):
+    """본문 맨 위 가로 목차: 누르면 해당 부분으로 바로 이동."""
+    links = "".join(f'<a href="#{i}" target="_self">{icon} {title}</a>' for i, icon, title, _ in toc)
+    return f'<nav class="fw-chips" aria-label="목차">{links}</nav>'
+
+
+def toc_list_html(toc):
+    """사이드바 목차: 제목 + 무엇을 볼 수 있는지 한 줄."""
+    items = "".join(f'<a href="#{i}" target="_self"><span class="t">{icon}&nbsp; {title}</span>'
+                    f'<span class="s">{sub}</span></a>' for i, icon, title, sub in toc)
+    return (f'<div style="font-size:0.78rem;font-weight:700;letter-spacing:.08em;color:#6366F1;margin:0 0 4px">목차</div>'
+            f'<nav class="fw-toc" aria-label="목차">{items}</nav>')
+
+
+TO_TOP_HTML = '<a class="fw-top" href="#top" target="_self">↑ 목차</a>'
 
 
 def header_html(today_text):
