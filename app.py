@@ -8,6 +8,7 @@ import streamlit as st
 from datetime import date, datetime, timedelta
 
 import destinations as dest
+import insights
 import ui
 from analyze import CITY, KST, WINDOW_DAYS, backtest, judge_all, load_data, position_text
 from collect import SERP_OUTBOUND, SERP_RETURN
@@ -132,7 +133,7 @@ def render_why(route, r):
             if isinstance(pts, dict):                     # 관점별 설명 (새 형식)
                 items, overall, why = pts.get("items", []), pts.get("overall"), pts.get("why", [])
                 st.markdown(f"**설명 종합 신뢰도** {CONF_CHIP.get(overall, overall)}")
-                limit_words = ("불가", "짧음", "적음", "끊김")
+                limit_words = ("불가", "짧음", "적음", "끊김", "미연결")
                 good = [w for w in why if not any(k in w for k in limit_words)]
                 bad = [w for w in why if any(k in w for k in limit_words)]
                 st.caption("신뢰도는 AI가 아니라 데이터 양·신선도·검증 표본 수로 코드가 계산해요.")
@@ -143,7 +144,7 @@ def render_why(route, r):
                 groups = {}
                 for it in items:
                     groups.setdefault(it["section"], []).append(it)
-                first = ["판단 이유", "가격 위치", "최근 흐름"]
+                first = ["판단 이유", "가격 위치", "최근 흐름", "변화 요인"]
 
                 def show(sec_name, its):
                     st.markdown(f"**{sec_name}** {CONF_CHIP.get(its[0]['confidence'], '')}")
@@ -263,6 +264,8 @@ with side_col:
               delta_color="inverse")
     pos = position_text(r.get("pct"))
     c2.metric(f"60일 위치 · {pos.split('(')[-1].rstrip(')') if '(' in pos else ''}", pos.split(" (")[0])
+    st.markdown('<div id="criteria" class="fw-anchor"></div>', unsafe_allow_html=True)
+    st.markdown(ui.criteria_html(r["outbound"], r["return"]), unsafe_allow_html=True)
 
     if past and r.get("current") and cheap_cut:
         st.markdown('<div id="position" class="fw-anchor"></div>', unsafe_allow_html=True)
@@ -303,6 +306,20 @@ with side_col:
 
 with why_col:
     render_why(route, r)
+
+# 왜 가격이 이렇게 움직였을까: 요인 점검표 (AI 없이 코드가 계산 — 항상 같은 기준) ----------------
+st.markdown('<div id="factors" class="fw-anchor"></div>', unsafe_allow_html=True)
+st.markdown(f"#### 🔎 왜 가격이 이렇게 움직였을까? · {CITY[route]}")
+try:
+    factors = insights.factor_checklist(d, r, results, TODAY) if r.get("current") else []
+except Exception as e:                      # 점검표가 실패해도 나머지 화면은 보이게
+    factors = []
+    st.caption(f"요인 점검표를 만들지 못했어요 ({type(e).__name__})")
+if factors:
+    st.markdown(ui.factor_table_html(factors), unsafe_allow_html=True)
+    st.caption("원인을 단정하지 않고, 요인마다 근거가 어느 수준인지 함께 보여줘요. "
+               "'같은 시기 관찰'은 같은 때 일어났다는 뜻이지 그것 때문이라는 뜻이 아니에요. "
+               "유류할증료 출처: 대한항공 국제선 유류할증료 공지(발권일 기준).")
 
 # 가격 추이 (인터랙티브) ---------------------------------------------------------
 st.markdown('<div id="chart" class="fw-anchor"></div>', unsafe_allow_html=True)
@@ -429,7 +446,9 @@ st.caption("가격은 구글 항공권(SerpApi)과 Travelpayouts 캐시 기준�
 
 # 목차 (맨 위 칩 · 사이드바 목록 · 오른쪽 아래 '맨 위로') -----------------------------
 toc = [("today", "📋", "오늘의 판단", "6개 노선 카드"),
-       ("why", "💡", f"왜 '{r['verdict']}'일까?", f"{CITY[route]} · AI 설명과 신뢰도")]
+       ("why", "💡", f"왜 '{r['verdict']}'일까?", f"{CITY[route]} · AI 설명과 신뢰도"),
+       ("criteria", "📏", "판단 기준과 한계", "일반석·최저가 기준, 맞지 않는 경우"),
+       ("factors", "🔎", "가격 변화 요인", "시장 공통·특가·유류할증료·시즌·환율")]
 if past and r.get("current") and cheap_cut:
     toc += [("position", "📍", "60일 중 위치", "오늘 가격이 싼 편인지"),
             ("target", "🎯", "내 목표가", "그 가격 이하였던 날")]
