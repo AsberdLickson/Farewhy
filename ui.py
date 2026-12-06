@@ -335,10 +335,10 @@ def factor_table_html(rows):
         f'<td style="padding:9px 10px;text-align:right;vertical-align:top">{chip(r["근거"])}</td></tr>'
         for r in rows)
     return (f'<div style="background:#fff;border:1px solid #E4E4EE;border-radius:12px;overflow-x:auto">'
-            f'<table style="width:100%;border-collapse:collapse;font-size:0.88rem">'
+            f'<table style="width:100%;min-width:560px;border-collapse:collapse;font-size:0.88rem">'
             f'<thead><tr style="background:#F4F5FB;color:#55556a;font-size:0.78rem;text-align:left">'
-            f'<th style="padding:8px 10px">요인</th><th style="padding:8px 10px">이번에 본 것</th>'
-            f'<th style="padding:8px 10px;text-align:right">근거 수준</th></tr></thead>'
+            f'<th style="padding:8px 10px;width:18%">요인</th><th style="padding:8px 10px;width:67%">이번에 본 것</th>'
+            f'<th style="padding:8px 10px;width:15%;text-align:right">근거 수준</th></tr></thead>'
             f'<tbody>{body}</tbody></table></div>')
 
 
