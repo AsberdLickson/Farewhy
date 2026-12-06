@@ -302,6 +302,46 @@ def toc_list_html(toc):
             f'<nav class="fw-toc" aria-label="목차">{items}</nav>')
 
 
+def criteria_html(outbound, ret):
+    """판단 기준과 한계: 이 판단이 무엇을 기준으로 했고, 누구에게는 그대로 맞지 않는지."""
+    md = lambda x: f"{int(x[5:7])}/{int(x[8:10])}"
+    return f"""
+<div style="background:{INDIGO_BG};border:1px solid #D9DCF7;border-radius:12px;padding:12px 14px;margin:6px 0 10px;font-size:0.85rem;line-height:1.6;color:#2a2a3c">
+  <div style="font-weight:700;color:{INDIGO_DARK};margin-bottom:2px">📏 이 판단의 기준</div>
+  성인 1명 · <b>일반석</b> · 왕복 {md(outbound)}~{md(ret)} · <b>항공사 무관</b>(저가 항공사 포함) · 경유편 포함 ·
+  위탁 수하물 없는 <b>온라인 최저가</b>
+  <div style="font-weight:700;color:{INDIGO_DARK};margin:8px 0 2px">⚠️ 이런 경우엔 그대로 적용하기 어려워요</div>
+  · 직항만, 특정 항공사, 수하물이 필요하다면: 총비용과 가격 흐름이 다를 수 있어요<br>
+  · 비즈니스석: 일반석과 다른 시장이라 이 판단을 쓰면 안 돼요<br>
+  · 패키지 상품, 다른 날짜·인원: 이 판단의 범위 밖이에요
+  <div style="font-size:0.78rem;color:#55556a;margin-top:8px">이 앱은 '어느 표를 살까'가 아니라 '지금이 이 노선의 싼 시기인가'를 판단해요.
+  최저가를 시장 가격 수준의 대표값으로 쓰며, 항공사별 가격이 비슷하게 움직인다는 가정은 아직 검증하지 않았어요.</div>
+</div>"""
+
+
+EVIDENCE_STYLE = {"데이터로 확인": (GOOD, GOOD_BG), "같은 시기 관찰": ("#1d4ed8", "#e7f1fb"),
+                  "일반적 경향": ("#6b4e00", "#f9eeda"), "확인 불가": ("#55556a", "#f0efec")}
+
+
+def factor_table_html(rows):
+    """가격 변화 요인 점검표: 요인 · 이번에 본 것 · 근거 수준(색 칩)."""
+    def chip(level):
+        fg, bg = EVIDENCE_STYLE.get(level, ("#55556a", "#f0efec"))
+        return (f'<span style="font-size:0.75rem;font-weight:700;color:{fg};background:{bg};'
+                f'padding:3px 9px;border-radius:999px;white-space:nowrap">{level}</span>')
+    body = "".join(
+        f'<tr><td style="padding:9px 10px;font-weight:600;color:{INDIGO_DARK};white-space:nowrap;vertical-align:top">{r["요인"]}</td>'
+        f'<td style="padding:9px 10px;color:#2a2a3c;line-height:1.55">{r["관찰"]}</td>'
+        f'<td style="padding:9px 10px;text-align:right;vertical-align:top">{chip(r["근거"])}</td></tr>'
+        for r in rows)
+    return (f'<div style="background:#fff;border:1px solid #E4E4EE;border-radius:12px;overflow-x:auto">'
+            f'<table style="width:100%;border-collapse:collapse;font-size:0.88rem">'
+            f'<thead><tr style="background:#F4F5FB;color:#55556a;font-size:0.78rem;text-align:left">'
+            f'<th style="padding:8px 10px">요인</th><th style="padding:8px 10px">이번에 본 것</th>'
+            f'<th style="padding:8px 10px;text-align:right">근거 수준</th></tr></thead>'
+            f'<tbody>{body}</tbody></table></div>')
+
+
 TO_TOP_HTML = '<a class="fw-top" href="#top" target="_self">↑ 목차</a>'
 
 
