@@ -149,7 +149,7 @@ def render_why(route, r):
                 def show(sec_name, its):
                     st.markdown(f"**{sec_name}** {CONF_CHIP.get(its[0]['confidence'], '')}")
                     for it in its:
-                        st.markdown(f"- {it['text']}")
+                        st.markdown(f"- {ui.soften_causal(it['text'])}")
 
                 for k in first:
                     if k in groups:

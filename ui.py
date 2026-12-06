@@ -342,6 +342,17 @@ def factor_table_html(rows):
             f'<tbody>{body}</tbody></table></div>')
 
 
+# 저장된 예전 설명에 남은 원인 단정 표현을 화면에서 완화 (explain.py의 CAUSAL_FIX와 같은 규칙)
+_CAUSAL_FIX = [("요인이 작용한 것으로 확인돼요", "요인이 있었을 수 있지만 어떤 요인인지는 확인되지 않았어요"),
+               ("요인이 작용했어요", "요인이 있었을 수 있어요")]
+
+
+def soften_causal(text):
+    for a, b in _CAUSAL_FIX:
+        text = str(text).replace(a, b)
+    return text
+
+
 TO_TOP_HTML = '<a class="fw-top" href="#top" target="_self">↑ 목차</a>'
 
 
