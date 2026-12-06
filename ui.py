@@ -247,3 +247,193 @@ def year_timeline(route, today, days=365, height=150):
     if not layers:
         return None
     return alt.layer(*layers).properties(height=height)
+
+
+# ---------------------------------------------------------------------------
+# 브랜드 · 카드 · '왜'를 보여주는 시각화 (2026-12-06 디자인 개편)
+# ---------------------------------------------------------------------------
+INDIGO, INDIGO_DARK, INDIGO_BG = "#4338CA", "#1E1B4B", "#EEF0FF"
+ZONE_GOOD, ZONE_MID, ZONE_BAD = "#cfe9cc", "#ececf2", "#f6d4d0"
+VERDICT_COLOR = {"살 만함": (GOOD, GOOD_BG), "지켜보기": (WARN, WARN_BG), "기다리기": (BAD, BAD_BG)}
+
+# 글꼴(Pretendard)과 카드 모양. 아이콘 글꼴(span)은 건드리지 않도록 요소를 골라서 지정합니다.
+CSS = """
+<style>
+@import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css");
+html, body, .stApp, .stMarkdown, p, li, label, button, input, textarea, select,
+h1, h2, h3, h4, h5, h6, [data-testid="stMetricValue"], [data-testid="stMetricLabel"] {
+  font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
+               "Malgun Gothic", sans-serif !important;
+}
+.block-container { padding-top: 2.2rem; max-width: 1180px; }
+h2, h3 { letter-spacing: -0.02em; }
+[data-testid="stMetricValue"] { font-size: 1.45rem; font-weight: 700; }
+[data-testid="stVerticalBlockBorderWrapper"] { background: #ffffff; border-radius: 14px; }
+.fw-section { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; color: #6366F1; margin: 0 0 2px; }
+</style>
+"""
+
+
+def header_html(today_text):
+    """로고(물음표 궤적) + 이름 + 한 줄 소개. 인라인 SVG라 글꼴이 그대로 적용됩니다."""
+    return f"""
+<div style="display:flex;align-items:center;gap:14px;margin:0 0 6px">
+  <svg viewBox="0 0 48 48" width="52" height="52" aria-label="언제살래 로고">
+    <rect width="48" height="48" rx="12" fill="{INDIGO}"/>
+    <circle cx="9.6" cy="26.4" r="1.5" fill="#fff" fill-opacity="0.45"/>
+    <circle cx="12.4" cy="22.6" r="1.8" fill="#fff" fill-opacity="0.7"/>
+    <path d="M16 19.2 C16 11 32.4 11 32.4 18.8 C32.4 24.6 24.2 24.9 24.2 31" fill="none" stroke="#fff"
+          stroke-width="4.6" stroke-linecap="round"/>
+    <circle cx="24.2" cy="38" r="2.9" fill="#34D399"/>
+  </svg>
+  <div style="line-height:1.15">
+    <div style="font-size:1.9rem;font-weight:800;color:{INDIGO_DARK};letter-spacing:-0.03em">언제살래
+      <span style="font-size:0.8rem;font-weight:700;color:#6366F1;letter-spacing:0.14em;margin-left:6px">FAREWHY</span></div>
+    <div style="font-size:0.95rem;color:#55556a;margin-top:4px">지금 살까, 기다릴까 — 판단과 <b style="color:{INDIGO}">그 이유</b>를 함께 보여드려요 · {today_text}</div>
+  </div>
+</div>"""
+
+
+def sparkline_svg(values, chg=None, w=260, h=44):
+    """최근 30일 가격 흐름 미니 그래프. 끝점 색은 카드의 7일 변화와 같은 규칙(내림 초록·오름 빨강)."""
+    vals = [v for v in values if v == v][-30:]
+    if len(vals) < 2:
+        return ""
+    lo, hi = min(vals), max(vals)
+    span = (hi - lo) or 1
+    pts = [(round(i / (len(vals) - 1) * (w - 10) + 5, 1), round(h - 6 - (v - lo) / span * (h - 12), 1))
+           for i, v in enumerate(vals)]
+    end = MUTED if chg is None or abs(chg) < FLAT else (BAD if chg > 0 else GOOD)
+    poly = " ".join(f"{x},{y}" for x, y in pts)
+    return (f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block" aria-label="최근 30일 가격 흐름">'
+            f'<polyline points="{poly}" fill="none" stroke="{INDIGO}" stroke-width="2.2" stroke-linejoin="round"/>'
+            f'<circle cx="{pts[-1][0]}" cy="{pts[-1][1]}" r="4.5" fill="{end}" stroke="#fff" stroke-width="1.5"/></svg>')
+
+
+def mini_gauge_svg(pct, w=260, h=20):
+    """60일 위치 막대: 하위 25% 초록 · 중간 회색 · 상위 25% 빨강, 점 = 오늘."""
+    if pct is None:
+        return ""
+    in_w = w - 16
+    x = 8 + max(0, min(100, pct)) / 100 * in_w
+    return (f'<svg viewBox="0 0 {w} {h}" width="100%" style="display:block" aria-label="최근 60일 중 위치">'
+            f'<rect x="8" y="7" width="{in_w * .25}" height="6" rx="3" fill="{ZONE_GOOD}"/>'
+            f'<rect x="{8 + in_w * .25}" y="7" width="{in_w * .5}" height="6" fill="{ZONE_MID}"/>'
+            f'<rect x="{8 + in_w * .75}" y="7" width="{in_w * .25}" height="6" rx="3" fill="{ZONE_BAD}"/>'
+            f'<circle cx="{x:.1f}" cy="10" r="7" fill="{INDIGO_DARK}" stroke="#fff" stroke-width="2.5"/></svg>')
+
+
+def route_card_html(r, spark_values, position, conf, fav=False):
+    fg, bg = VERDICT_COLOR.get(r["verdict"], (MUTED, "#f1f1f1"))
+    chg = r.get("change_7d")
+    if chg is None:
+        chg_html = f'<span style="color:{MUTED}">7일 변화 -</span>'
+    else:
+        c = MUTED if abs(chg) < FLAT else (BAD if chg > 0 else GOOD)
+        chg_html = f'<span style="color:{c};font-weight:700">{change_text(chg)}</span> <span style="color:{MUTED}">· 7일</span>'
+    price = f"{r['current']:,}원" if r.get("current") else "-"
+    star = "⭐ " if fav else ""
+    return f"""
+<div style="display:flex;justify-content:space-between;align-items:center">
+  <span style="font-size:1.05rem;font-weight:700;color:{INDIGO_DARK}">{star}{r['city']}</span>
+  <span style="font-size:0.78rem;font-weight:700;background:{bg};color:{fg};padding:3px 10px;border-radius:999px">{VERDICT_ICON.get(r['verdict'], r['verdict'])}</span>
+</div>
+<div style="font-size:1.45rem;font-weight:800;color:#191919;margin-top:6px;letter-spacing:-0.02em">{price}</div>
+<div style="font-size:0.85rem;margin-top:1px">{chg_html}</div>
+<div style="margin-top:8px">{sparkline_svg(spark_values, chg)}</div>
+<div style="margin-top:2px">{mini_gauge_svg(r.get('pct'))}</div>
+<div style="font-size:0.78rem;color:{MUTED};margin-top:2px">60일 중 {position} · 신뢰 {conf}</div>
+"""
+
+
+def zone_cuts(past, cheap_pct=25, expensive_pct=75):
+    """판단 규칙과 같은 기준으로 '싼 편'·'비싼 편'이 시작되는 가격을 구합니다.
+    (percentile = 과거 가격 중 지금보다 싼 날의 비율)"""
+    s = sorted(v for v in past if v == v)
+    if len(s) < 4:
+        return None, None
+    n = len(s)
+    cheap = s[min(n - 1, int(n * cheap_pct / 100))]           # 이 값 이하면 하위 25%
+    expensive = s[max(0, -(-n * expensive_pct // 100) - 1)]  # 이 값보다 비싸면 상위 25%
+    return cheap, expensive
+
+
+def position_gauge(past, current, cheap, expensive, height=118):
+    """'왜' 핵심 그림: 최근 60일 가격 분포(눈금) 위에 판단 구간과 오늘 가격을 표시."""
+    vals = [v for v in past if v == v]
+    lo, hi = min(vals + [current]), max(vals + [current])
+    pad = (hi - lo) * 0.04 or 1000
+    d0, d1 = lo - pad, hi + pad
+    zones = pd.DataFrame([
+        {"x": d0, "x2": cheap, "구간": "싼 편 (하위 25%)"},
+        {"x": cheap, "x2": expensive, "구간": "중간"},
+        {"x": expensive, "x2": d1, "구간": "비싼 편 (상위 25%)"}])
+    zones["mid"] = (zones["x"] + zones["x2"]) / 2
+    scale = alt.Scale(domain=[d0, d1], nice=False)
+    axis = alt.Axis(title=None, labelExpr="format(datum.value / 10000, ',.0f') + '만'", labelColor=MUTED,
+                    tickCount=6, grid=False, domain=False)
+    zcolor = alt.Color("구간:N", legend=None, scale=alt.Scale(
+        domain=["싼 편 (하위 25%)", "중간", "비싼 편 (상위 25%)"], range=[ZONE_GOOD, ZONE_MID, ZONE_BAD]))
+    zone = alt.Chart(zones).mark_rect(cornerRadius=6, height=30).encode(
+        x=alt.X("x:Q", scale=scale, axis=axis), x2="x2:Q", color=zcolor,
+        tooltip=[alt.Tooltip("구간:N"), alt.Tooltip("x:Q", title="부터", format=",.0f"),
+                 alt.Tooltip("x2:Q", title="까지", format=",.0f")])
+    zlabel = alt.Chart(zones).mark_text(dy=26, fontSize=11, color=MUTED).encode(
+        x=alt.X("mid:Q", scale=scale, axis=axis), text="구간:N")
+    ticks = alt.Chart(pd.DataFrame({"price": vals})).mark_tick(thickness=1.4, size=22, color="#55556a",
+                                                                opacity=0.45).encode(
+        x=alt.X("price:Q", scale=scale, axis=axis), tooltip=[alt.Tooltip("price:Q", title="과거 하루 가격", format=",.0f")])
+    now = pd.DataFrame([{"price": current, "label": f"오늘 {current:,}원"}])
+    dot = alt.Chart(now).mark_point(filled=True, size=330, color=INDIGO_DARK, stroke="white", strokeWidth=2.5,
+                                    opacity=1).encode(x=alt.X("price:Q", scale=scale, axis=axis),
+                                                      tooltip=[alt.Tooltip("label:N", title="오늘")])
+    lab = alt.Chart(now).mark_text(dy=-26, fontSize=13, fontWeight="bold", color=INDIGO_DARK).encode(
+        x=alt.X("price:Q", scale=scale, axis=axis), text="label:N")
+    return alt.layer(zone, ticks, zlabel, dot, lab).properties(height=height).configure_view(stroke=None)
+
+
+def price_chart(h, r, cheap=None, expensive=None, target=None, height=330):
+    """인터랙티브 가격 추이: 마우스를 올리면 세로선과 그날 가격, 구간 경계선, 평소 가격대 띠."""
+    h = h.copy()
+    h["날짜"] = h["date"].dt.strftime("%m/%d")
+    h["가격"] = h["price"].map(lambda v: f"{int(v):,}원")
+    x = alt.X("date:T", title=None, axis=alt.Axis(format="%m/%d", labelColor=MUTED, grid=False, tickCount=8))
+    y_axis = alt.Axis(labelExpr="format(datum.value / 10000, ',.0f') + '만'", labelColor=MUTED,
+                      gridColor=GRID, domain=False, tickCount=5)
+    yf = lambda f: alt.Y(f, title=None, scale=alt.Scale(zero=False), axis=y_axis)
+    y = yf("price:Q")
+    hover = alt.selection_point(nearest=True, on="mouseover", fields=["date"], empty=False, clear="mouseout")
+    base = alt.Chart(h).encode(x=x)
+    layers = []
+    if r.get("typical_low") and r.get("typical_high"):
+        layers.append(alt.Chart(pd.DataFrame([{"lo": r["typical_low"], "hi": r["typical_high"],
+                                               "t": "구글이 본 평소 가격대"}])).mark_rect(
+            color=INDIGO, opacity=0.08).encode(y=yf("lo:Q"), y2="hi:Q", tooltip=[
+                alt.Tooltip("t:N", title=" "), alt.Tooltip("lo:Q", title="하한", format=","),
+                alt.Tooltip("hi:Q", title="상한", format=",")]))
+    refs = []
+    if cheap:
+        refs.append({"y": cheap, "label": f"싼 편 기준 {cheap:,}원 이하", "c": GOOD})
+    if expensive:
+        refs.append({"y": expensive, "label": f"비싼 편 기준 {expensive:,}원 초과", "c": BAD})
+    if target:
+        refs.append({"y": target, "label": f"내 목표가 {target:,}원", "c": BLUE})
+    if refs:
+        rf = pd.DataFrame(refs)
+        cscale = alt.Scale(domain=list(rf["label"]), range=list(rf["c"]))
+        layers.append(alt.Chart(rf).mark_rule(strokeDash=[5, 4], strokeWidth=1.4).encode(
+            y=yf("y:Q"), color=alt.Color("label:N", scale=cscale, legend=None)))
+        layers.append(alt.Chart(rf).mark_text(align="left", x=6, dy=-7, fontSize=11, fontWeight="bold").encode(
+            y=yf("y:Q"), text="label:N", color=alt.Color("label:N", scale=cscale, legend=None)))
+    line = base.mark_line(color=INDIGO, strokeWidth=2.2, interpolate="monotone").encode(y=y)
+    pick = base.mark_rule(color="#000", opacity=0, strokeWidth=12).encode(
+        tooltip=[alt.Tooltip("날짜:N"), alt.Tooltip("가격:N")]).add_params(hover)
+    rule = base.mark_rule(color="#9a9ab0", strokeWidth=1).transform_filter(hover)
+    point = base.mark_point(filled=True, size=80, color=INDIGO, stroke="white", strokeWidth=2).encode(
+        y=y, opacity=alt.condition(hover, alt.value(1), alt.value(0)))
+    text = base.mark_text(align="left", dx=8, dy=-12, fontSize=12, fontWeight="bold", color=INDIGO_DARK).encode(
+        y=y, text=alt.condition(hover, alt.Text("가격:N"), alt.value("")))
+    last = h.tail(1)
+    end = alt.Chart(last).mark_point(filled=True, size=70, color=INDIGO_DARK).encode(x=x, y=y)
+    layers += [line, rule, pick, point, text, end]
+    return alt.layer(*layers).properties(height=height).configure_view(stroke=None)

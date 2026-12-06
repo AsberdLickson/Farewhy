@@ -9,11 +9,20 @@ from datetime import date, datetime, timedelta
 
 import destinations as dest
 import ui
-from analyze import CITY, KST, backtest, judge_all, load_data, position_text
+from analyze import CITY, KST, WINDOW_DAYS, backtest, judge_all, load_data, position_text
 from collect import SERP_OUTBOUND, SERP_RETURN
 from db import load_env
 
-st.set_page_config(page_title="언제살래 · FareWhy", page_icon="✈️", layout="wide")
+HERE = os.path.dirname(os.path.abspath(__file__))
+ASSET = lambda name: os.path.join(HERE, "assets", name)
+st.set_page_config(page_title="언제살래 · FareWhy",
+                   page_icon=ASSET("mark.png") if os.path.exists(ASSET("mark.png")) else "✈️", layout="wide")
+st.markdown(ui.CSS, unsafe_allow_html=True)
+try:
+    if os.path.exists(ASSET("logo.png")):
+        st.logo(ASSET("logo.png"), icon_image=ASSET("mark.png"))
+except Exception:
+    pass
 
 # 키: Streamlit Cloud에서는 Secrets, 로컬에서는 .env
 try:
@@ -43,10 +52,8 @@ def won(x):
 
 
 # 헤더 ----------------------------------------------------------------------
-st.title("✈️ 언제살래")
-st.caption("인천 출발 6개 노선의 항공권을 '지금 살까, 기다릴까'로 판단하고 근거를 보여줍니다.")
-
 TODAY = datetime.now(KST).date()
+st.markdown(ui.header_html(f"{TODAY.month}월 {TODAY.day}일 기준 · 인천 출발 6개 노선"), unsafe_allow_html=True)
 TRIP_START, TRIP_END = date.fromisoformat(SERP_OUTBOUND), date.fromisoformat(SERP_RETURN)
 
 
@@ -103,6 +110,66 @@ def event_chips(trip_hol, soon_hol, fests):
         st.caption(f"🎉 {name}: {memo}")
 
 
+def render_why(route, r):
+    """AI·기본 설명 + 관점별 신뢰도 (판단 '왜'의 본문)."""
+    rep = d["reports"]
+    rep = rep[rep["route"] == route] if not rep.empty else rep
+    if rep.empty:
+        st.info("아직 생성된 설명이 없습니다. 수집 후 explain.py가 실행되면 여기에 표시됩니다.")
+    else:
+        x = rep.iloc[-1]
+        pts = x["points"]
+        CONF_CHIP = {"높음": ":green-background[신뢰 높음]", "보통": ":orange-background[신뢰 보통]",
+                     "낮음": ":gray-background[신뢰 낮음]"}
+        with st.container(border=True):
+            st.markdown(f"#### {x['headline']}")
+            if isinstance(pts, dict):                     # 관점별 설명 (새 형식)
+                items, overall, why = pts.get("items", []), pts.get("overall"), pts.get("why", [])
+                st.markdown(f"**설명 종합 신뢰도** {CONF_CHIP.get(overall, overall)}")
+                limit_words = ("불가", "짧음", "적음", "끊김")
+                good = [w for w in why if not any(k in w for k in limit_words)]
+                bad = [w for w in why if any(k in w for k in limit_words)]
+                st.caption("신뢰도는 AI가 아니라 데이터 양·신선도·검증 표본 수로 코드가 계산해요.")
+                if good:
+                    st.markdown(":green[✔ 믿을 수 있는 근거] — " + " · ".join(good))
+                if bad:
+                    st.markdown(":orange[⚠ 이 설명의 한계] — " + " · ".join(bad))
+                groups = {}
+                for it in items:
+                    groups.setdefault(it["section"], []).append(it)
+                first = ["판단 이유", "가격 위치", "최근 흐름"]
+
+                def show(sec_name, its):
+                    st.markdown(f"**{sec_name}** {CONF_CHIP.get(its[0]['confidence'], '')}")
+                    for it in its:
+                        st.markdown(f"- {it['text']}")
+
+                for k in first:
+                    if k in groups:
+                        show(k, groups[k])
+                rest = [k for k in groups if k not in first]
+                if rest:
+                    with st.expander("더 자세한 이유 보기 (" + " · ".join(rest) + ")"):
+                        for k in rest:
+                            show(k, groups[k])
+            else:                                         # 예전 형식
+                for p_ in (pts or []):
+                    st.markdown(f"- {p_}")
+            if x.get("caution"):
+                st.caption(f"※ {x['caution']}")
+        if x["source"] == "gemini":
+            st.caption(f"AI 설명 ({x['model']}) · {x['day']} 생성 · "
+                       "설명 속 숫자가 모두 수집 데이터와 일치하는지 자동 검증을 통과했어요.")
+        else:
+            why = (" AI 설명이 자동 검증(숫자·판단 일치)을 통과하지 못해 기본 설명을 보여줘요." if x.get("bad_numbers")
+                   else " AI 서버가 응답하지 않아 기본 설명을 보여줘요." if str(x.get("raw") or "").startswith("오류:") else "")
+            st.caption(f"기본 설명 · {x['day']} 생성.{why}")
+        if x["day"] != datetime.now(KST).date():
+            st.caption(f"마지막 설명은 {x['day']} 기준이에요. 판단 카드와 날짜가 다를 수 있어요.")
+        if x["verdict"] != r["verdict"]:
+            st.warning(f"설명 생성 이후 판단이 '{x['verdict']}'에서 '{r['verdict']}'(으)로 바뀌었어요.")
+
+
 saved = [x for x in st.query_params.get("fav", "").split(",") if x in by_route]
 with st.sidebar:
     st.header("⭐ 관심 여행지")
@@ -117,7 +184,148 @@ with st.sidebar:
 if favs != saved:
     st.query_params["fav"] = ",".join(favs)
 
+# 오늘의 판단: 노선 카드 6개 ---------------------------------------------------
+st.markdown('<p class="fw-section">TODAY</p>', unsafe_allow_html=True)
+st.subheader("오늘의 판단")
+counts = {v: sum(r_["verdict"] == v for r_ in results) for v in ("살 만함", "지켜보기", "기다리기")}
+any_r = results[0]
+st.markdown(" ".join(f"{verdict_chip(v)} {n}곳" for v, n in counts.items()) +
+            f" &nbsp; :gray[왕복 {any_r['outbound'][5:].replace('-', '/')}~{any_r['return'][5:].replace('-', '/')} · "
+            f"출발까지 {any_r['days_left']}일]")
+
+order = favs + [x for x in by_route if x not in favs]       # 관심 여행지를 앞으로
+if "route_sel" not in st.session_state or st.session_state["route_sel"] not in by_route:
+    st.session_state["route_sel"] = order[0]
+
+
+def pick_route(code):
+    st.session_state["route_sel"] = code
+
+
+hist_all = d["history"]
+for row_start in range(0, len(order), 3):
+    cols = st.columns(3)
+    for col, code in zip(cols, order[row_start:row_start + 3]):
+        rr = by_route[code]
+        spark = list(hist_all[hist_all["route"] == code]["price"])
+        pos = position_text(rr.get("pct")).split(" (")[0] if rr.get("pct") is not None else "-"
+        with col.container(border=True):
+            st.markdown(ui.route_card_html(rr, spark, pos, rr["confidence"], fav=code in favs),
+                        unsafe_allow_html=True)
+            sel = st.session_state["route_sel"] == code
+            st.button("이유 보는 중 ↓" if sel else "왜 그런지 보기", key=f"pick_{code}",
+                      type="primary" if sel else "secondary", on_click=pick_route, args=(code,),
+                      width="stretch")
+
+with st.expander("6개 노선을 표로 비교하기"):
+    summary = pd.DataFrame([{
+        "노선": r_["city"],
+        "판단": ui.VERDICT_ICON.get(r_["verdict"], r_["verdict"]),
+        "왕복 현재가": won(r_.get("current")),
+        "7일 변화": ui.change_text(r_.get("change_7d")),
+        "최근 60일 위치": position_text(r_.get("pct")),
+        "구글 수준": LEVEL_KO.get(r_.get("level"), "-"),
+        "신뢰도": r_["confidence"],
+    } for r_ in results])
+    st.dataframe(ui.style_summary(summary), hide_index=True, width="stretch")
+    st.caption(f"판단 대상: 왕복 {any_r['outbound']} ~ {any_r['return']} (매일 같은 일정으로 조회)")
+
+st.divider()
+
+# 선택한 노선: 왜 이런 판단인가 ------------------------------------------------
+route = st.selectbox("노선 바꾸기", order, key="route_sel", format_func=lambda x: f"인천 → {CITY[x]}")
+r = by_route[route]
+h = d["history"][d["history"]["route"] == route].copy()
+if not h.empty:
+    h["date"] = pd.to_datetime(h["date"])
+past = [int(v) for dd, v in zip(h["date"].dt.date, h["price"])
+        if r.get("insight_day") is None or dd < r["insight_day"]][-WINDOW_DAYS:] if not h.empty else []
+cheap_cut, exp_cut = ui.zone_cuts(past)
+
+st.markdown('<p class="fw-section">WHY</p>', unsafe_allow_html=True)
+st.subheader(f"왜 '{r['verdict']}'일까? · 인천 → {CITY[route]}")
+why_col, side_col = st.columns([3, 2], gap="large")
+
+with side_col:
+    VERDICT_STYLE.get(r["verdict"], st.info)(f"**{ui.VERDICT_ICON.get(r['verdict'], r['verdict'])}**"
+                                              f"  ·  판단 신뢰도 {r['confidence']}")
+    c1, c2 = st.columns(2)
+    c1.metric("왕복 현재가", won(r.get("current")),
+              f"{r['change_7d']:+.1f}% (7일)" if r.get("change_7d") is not None else None,
+              delta_color="inverse")
+    pos = position_text(r.get("pct"))
+    c2.metric(f"60일 위치 · {pos.split('(')[-1].rstrip(')') if '(' in pos else ''}", pos.split(" (")[0])
+
+    if past and r.get("current") and cheap_cut:
+        st.markdown("**오늘 가격은 최근 60일 중 어디쯤?**")
+        try:
+            st.altair_chart(ui.position_gauge(past, r["current"], cheap_cut, exp_cut), width="stretch")
+        except Exception:
+            st.markdown(ui.mini_gauge_svg(r.get("pct")), unsafe_allow_html=True)
+        st.caption("눈금 하나 = 과거 하루의 가격 · 초록 구간에 있으면 '살 만함', "
+                   "빨강 구간이면서 구글도 '높음'이면 '기다리기'예요.")
+
+        # 목표가: 예측이 아니라 '과거에 이 가격 이하였던 날이 얼마나 있었나'만 보여줍니다
+        st.markdown("**내 목표가로 확인하기**")
+        lo_, hi_ = min(past), max(past)
+        step = 5000 if hi_ - lo_ > 50000 else 1000
+        lo_s, hi_s = lo_ // step * step, -(-hi_ // step) * step
+        hi_s = max(hi_s, lo_s + step)
+        target = st.slider("이 가격 이하면 살래요", min_value=int(lo_s), max_value=int(hi_s),
+                           value=int(min(max(r["current"] // step * step, lo_s), hi_s)), step=step,
+                           key=f"target_{route}", label_visibility="collapsed")
+        under = [v for v in past if v <= target]
+        last_day = next((dd for dd, v in zip(reversed(list(h["date"].dt.date)), reversed(list(h["price"])))
+                         if v <= target), None)
+        st.markdown(f"목표가 **{target:,}원** 이하였던 날: 최근 {len(past)}일 중 **{len(under)}일 "
+                    f"({round(len(under) / len(past) * 100)}%)**" +
+                    (f" · 마지막은 **{last_day.month}/{last_day.day}**" if last_day else " · 이 기간엔 없었어요"))
+        st.caption("과거 기록을 센 것이지, 앞으로 이 가격이 온다는 예측은 아니에요.")
+    else:
+        target = None
+        st.markdown(ui.mini_gauge_svg(r.get("pct")), unsafe_allow_html=True)
+
+    with st.expander("판단 규칙과 근거 원문"):
+        for line in r["reasons"]:
+            st.markdown(f"- {line}")
+        if r.get("insight_day"):
+            st.caption(f"구글 인사이트 기준일: {r['insight_day']}")
+
+with why_col:
+    render_why(route, r)
+
+# 가격 추이 (인터랙티브) ---------------------------------------------------------
+st.markdown("**왕복 가격 추이** " + f":gray[({r['outbound']} ~ {r['return']} 일정, 매일 같은 일정으로 조회)]")
+if not h.empty:
+    span = st.radio("기간", ["30일", "60일", "전체"], index=1, horizontal=True, key="span",
+                    label_visibility="collapsed")
+    hv = h if span == "전체" else h[h["date"] >= h["date"].max() - pd.Timedelta(days=int(span[:-1]))]
+    try:
+        st.altair_chart(ui.price_chart(hv, r, cheap_cut, exp_cut, target), width="stretch")
+    except Exception:
+        st.line_chart(hv.set_index("date")["price"])
+    st.caption("그래프 위에 마우스(모바일은 손가락)를 올리면 그날 가격이 보여요 · 옅은 띠: 구글이 본 평소 가격대 · "
+               "초록·빨강 점선: 판단 구간 경계 · 파란 점선: 내 목표가")
+
+ow = d["oneway"][d["oneway"]["route"] == route]
+if len(ow) >= 2:
+    with st.expander("편도 최저가 추이 보기 (Travelpayouts, 12~2월 출발 중 최저)"):
+        if r.get("oneway_now"):
+            chg = r["oneway_change"]
+            st.metric("편도 최저가", won(r["oneway_now"]),
+                      "변동 없음 (직전 수집)" if abs(chg) < 0.05 else f"{chg:+.1f}% (직전 수집)",
+                      delta_color="off" if abs(chg) < 0.05 else "inverse")
+        st.altair_chart(alt.Chart(ow).mark_line(point=True, color=ui.INDIGO).encode(
+            x=alt.X("run:T", title=None, axis=alt.Axis(format="%m/%d %H시")),
+            y=alt.Y("price:Q", title="편도 최저가(원)", scale=alt.Scale(zero=False)),
+            tooltip=[alt.Tooltip("run:T", title="수집", format="%m/%d %H:%M"),
+                     alt.Tooltip("price:Q", title="가격", format=",")],
+        ).properties(height=220), width="stretch")
+
+st.divider()
+
 if favs:
+    st.markdown('<p class="fw-section">MY TRIPS</p>', unsafe_allow_html=True)
     st.subheader("⭐ 내 관심 여행지")
     st.caption(f"여행 일정 {TRIP_START.month}/{TRIP_START.day}~{TRIP_END.month}/{TRIP_END.day} 기준 · "
                "다가오는 공휴일은 오늘부터 60일")
@@ -141,89 +349,8 @@ else:
     st.info("왼쪽 사이드바(모바일은 왼쪽 위 ›)에서 관심 여행지를 고르면 날씨·낮 길이·공휴일·축제를 "
             "앱을 열 때 바로 보여드려요.")
 
-# 전체 요약 ----------------------------------------------------------------
-st.subheader("오늘의 판단")
-counts = {v: sum(r_["verdict"] == v for r_ in results) for v in ("살 만함", "지켜보기", "기다리기")}
-st.markdown(" ".join(f"{verdict_chip(v)} {n}곳" for v, n in counts.items()))
-summary = pd.DataFrame([{
-    "노선": r_["city"],
-    "판단": ui.VERDICT_ICON.get(r_["verdict"], r_["verdict"]),
-    "왕복 현재가": won(r_.get("current")),
-    "7일 변화": ui.change_text(r_.get("change_7d")),
-    "최근 60일 위치": position_text(r_.get("pct")),
-    "구글 수준": LEVEL_KO.get(r_.get("level"), "-"),
-    "신뢰도": r_["confidence"],
-} for r_ in results])
-st.dataframe(ui.style_summary(summary), hide_index=True, width="stretch")
-any_r = results[0]
-st.caption(f"판단 대상: 왕복 {any_r['outbound']} ~ {any_r['return']} (매일 같은 일정으로 조회) · "
-           f"출발까지 {any_r['days_left']}일")
-
-st.divider()
-
-# 노선 상세 ----------------------------------------------------------------
-route = st.selectbox("노선 자세히 보기", list(by_route), format_func=lambda x: f"인천 → {CITY[x]}")
-r = by_route[route]
-
-left, right = st.columns([1, 2])
-with left:
-    VERDICT_STYLE.get(r["verdict"], st.info)(f"**{r['verdict']}**  ·  신뢰도 {r['confidence']}")
-    c1, c2 = st.columns(2)
-    c1.metric("왕복 현재가", won(r.get("current")),
-              f"{r['change_7d']:+.1f}% (7일)" if r.get("change_7d") is not None else None,
-              delta_color="inverse")
-    pos = position_text(r.get("pct"))
-    c2.metric(f"최근 60일 위치 · {pos.split('(')[-1].rstrip(')') if '(' in pos else ''}", pos.split(" (")[0])
-    if r.get("oneway_now"):
-        chg = r["oneway_change"]
-        st.metric("편도 최저가 (12~2월, Travelpayouts)", won(r["oneway_now"]),
-                  "변동 없음 (직전 수집)" if abs(chg) < 0.05 else f"{chg:+.1f}% (직전 수집)",
-                  delta_color="off" if abs(chg) < 0.05 else "inverse")
-
-    st.markdown("**판단 근거**")
-    for line in r["reasons"]:
-        st.markdown(f"- {line}")
-    if r.get("insight_day"):
-        st.caption(f"구글 인사이트 기준일: {r['insight_day']}")
-
-with right:
-    h = d["history"][d["history"]["route"] == route].copy()
-    if not h.empty:
-        h["date"] = pd.to_datetime(h["date"])
-        line = alt.Chart(h).mark_line(point=False).encode(
-            x=alt.X("date:T", title=None, axis=alt.Axis(format="%m/%d")),
-            y=alt.Y("price:Q", title="왕복 가격(원)", scale=alt.Scale(zero=False)),
-            tooltip=[alt.Tooltip("date:T", title="날짜", format="%Y-%m-%d"),
-                     alt.Tooltip("price:Q", title="가격", format=",")],
-        )
-        layers = [line]
-        if r.get("typical_low") and r.get("typical_high"):
-            band = alt.Chart(pd.DataFrame([{
-                "lo": r["typical_low"], "hi": r["typical_high"]}])).mark_rect(opacity=0.12).encode(
-                y="lo:Q", y2="hi:Q",
-                tooltip=[alt.Tooltip("lo:Q", title="평소 가격대 하한", format=","),
-                         alt.Tooltip("hi:Q", title="평소 가격대 상한", format=",")])
-            layers.insert(0, band)
-        if r.get("current"):
-            now = alt.Chart(pd.DataFrame([{"y": r["current"]}])).mark_rule(strokeDash=[4, 4]).encode(y="y:Q")
-            layers.append(now)
-        st.markdown(f"**왕복 가격 추이** ({r['outbound']} ~ {r['return']})")
-        st.altair_chart(alt.layer(*layers).properties(height=320), width="stretch")
-        st.caption("음영: 구글이 판단한 평소 가격대 · 점선: 현재가")
-
-    ow = d["oneway"][d["oneway"]["route"] == route]
-    if len(ow) >= 2:
-        st.markdown("**편도 최저가 추이** (수집 회차별, 12~2월 출발 중 최저)")
-        st.altair_chart(alt.Chart(ow).mark_line(point=True).encode(
-            x=alt.X("run:T", title=None, axis=alt.Axis(format="%m/%d %H시")),
-            y=alt.Y("price:Q", title="편도 최저가(원)", scale=alt.Scale(zero=False)),
-            tooltip=[alt.Tooltip("run:T", title="수집", format="%m/%d %H:%M"),
-                     alt.Tooltip("price:Q", title="가격", format=",")],
-        ).properties(height=220), width="stretch")
-
-st.divider()
-
 # 여행지 정보 ----------------------------------------------------------------
+st.markdown('<p class="fw-section">TRAVEL</p>', unsafe_allow_html=True)
 st.subheader(f"여행지 정보 · {CITY[route]}")
 b = dest.briefing(route, TODAY, TRIP_START, TRIP_END)
 info_l, info_r = st.columns([1, 1])
@@ -266,65 +393,6 @@ st.caption("기후: Open-Meteo 과거 날씨(CC BY 4.0) 2016~2025년 평균 · �
            "공휴일: python-holidays · 축제 시기는 해마다 달라질 수 있어 공식 발표를 확인하세요.")
 
 st.divider()
-
-# "왜 변했나" (④단계에서 LLM 설명이 들어갈 자리) -------------------------------
-st.subheader(f"왜 이런 판단인가 · {CITY[route]}")
-rep = d["reports"]
-rep = rep[rep["route"] == route] if not rep.empty else rep
-if rep.empty:
-    st.info("아직 생성된 설명이 없습니다. 수집 후 explain.py가 실행되면 여기에 표시됩니다.")
-else:
-    x = rep.iloc[-1]
-    pts = x["points"]
-    CONF_CHIP = {"높음": ":green-background[신뢰 높음]", "보통": ":orange-background[신뢰 보통]",
-                 "낮음": ":gray-background[신뢰 낮음]"}
-    with st.container(border=True):
-        st.markdown(f"#### {x['headline']}")
-        if isinstance(pts, dict):                     # 관점별 설명 (새 형식)
-            items, overall, why = pts.get("items", []), pts.get("overall"), pts.get("why", [])
-            st.markdown(f"**설명 종합 신뢰도** {CONF_CHIP.get(overall, overall)}")
-            limit_words = ("불가", "짧음", "적음", "끊김")
-            good = [w for w in why if not any(k in w for k in limit_words)]
-            bad = [w for w in why if any(k in w for k in limit_words)]
-            st.caption("신뢰도는 AI가 아니라 데이터 양·신선도·검증 표본 수로 코드가 계산해요.")
-            if good:
-                st.markdown(":green[✔ 믿을 수 있는 근거] — " + " · ".join(good))
-            if bad:
-                st.markdown(":orange[⚠ 이 설명의 한계] — " + " · ".join(bad))
-            groups = {}
-            for it in items:
-                groups.setdefault(it["section"], []).append(it)
-            first = ["판단 이유", "가격 위치", "최근 흐름"]
-
-            def show(sec_name, its):
-                st.markdown(f"**{sec_name}** {CONF_CHIP.get(its[0]['confidence'], '')}")
-                for it in its:
-                    st.markdown(f"- {it['text']}")
-
-            for k in first:
-                if k in groups:
-                    show(k, groups[k])
-            rest = [k for k in groups if k not in first]
-            if rest:
-                with st.expander("더 자세한 이유 보기 (" + " · ".join(rest) + ")"):
-                    for k in rest:
-                        show(k, groups[k])
-        else:                                         # 예전 형식
-            for p_ in (pts or []):
-                st.markdown(f"- {p_}")
-        if x.get("caution"):
-            st.caption(f"※ {x['caution']}")
-    if x["source"] == "gemini":
-        st.caption(f"AI 설명 ({x['model']}) · {x['day']} 생성 · "
-                   "설명 속 숫자가 모두 수집 데이터와 일치하는지 자동 검증을 통과했어요.")
-    else:
-        why = (" AI 설명이 자동 검증(숫자·판단 일치)을 통과하지 못해 기본 설명을 보여줘요." if x.get("bad_numbers")
-               else " AI 서버가 응답하지 않아 기본 설명을 보여줘요." if str(x.get("raw") or "").startswith("오류:") else "")
-        st.caption(f"기본 설명 · {x['day']} 생성.{why}")
-    if x["day"] != datetime.now(KST).date():
-        st.caption(f"마지막 설명은 {x['day']} 기준이에요. 판단 카드와 날짜가 다를 수 있어요.")
-    if x["verdict"] != r["verdict"]:
-        st.warning(f"설명 생성 이후 판단이 '{x['verdict']}'에서 '{r['verdict']}'(으)로 바뀌었어요.")
 
 # 백테스트 ------------------------------------------------------------------
 with st.expander("판단 규칙은 얼마나 맞았을까? (과거 가격 이력으로 검증)"):
