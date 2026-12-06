@@ -79,6 +79,34 @@ def _price_on(dates, vals, day):
     return prev[-1] if prev else None
 
 
+def _surcharge_gap(d, route, today):
+    """이번 달 할증료 변화(왕복)와, 월초 전후(전월 말일 → 이달 3일, 없으면 그 이전) 가격 변화.
+    날짜는 미리 정해 둡니다: 맞는 날을 골라 고르면 우연한 일치를 근거로 착각하게 되기 때문."""
+    fs = FUEL_SURCHARGE.get(route, {})
+    mon = f"{today.year}-{today.month:02d}"
+    prev_m = f"{today.year - (today.month == 1)}-{(today.month - 2) % 12 + 1:02d}"
+    if mon not in fs or prev_m not in fs:
+        return None
+    diff = (fs[mon] - fs[prev_m]) * 2
+    h = d["history"][d["history"]["route"] == route]
+    dates, vals = list(h["date"]), [int(x) for x in h["price"]]
+    first = date(today.year, today.month, 1)
+    d0 = first - timedelta(days=1)
+    before = _price_on(dates, vals, d0)
+    after = [(dd, v) for dd, v in zip(dates, vals) if first <= dd <= first + timedelta(days=2)]
+    if before is None or not after:
+        return diff, None, d0, None
+    d1, v1 = after[-1]
+    return diff, v1 - before, d0, d1
+
+
+def _surcharge_match(diff, gap):
+    """같은 방향이고, 차이가 할증료 변화의 ±35% 이내면 '비슷함'."""
+    if not diff or gap is None or (gap > 0) != (diff > 0):
+        return False
+    return abs(gap - diff) <= abs(diff) * 0.35
+
+
 def factor_checklist(d, res, results, today):
     """가격 변화 요인 점검표: [{요인, 관찰, 근거}] — 원인을 단정하지 않고 근거 수준과 함께."""
     route = res["route"]
@@ -120,22 +148,24 @@ def factor_checklist(d, res, results, today):
                         f"다음 날 회복하면 하루짜리 특가로 볼 수 있음", "근거": "같은 시기 관찰"})
 
     # 3. 유류할증료 (발권일 기준, 매달 1일 바뀜)
-    fs = FUEL_SURCHARGE.get(route, {})
-    mon = f"{today.year}-{today.month:02d}"
-    prev_m = f"{today.year - (today.month == 1)}-{(today.month - 2) % 12 + 1:02d}"
-    if mon in fs and prev_m in fs:
-        diff = (fs[mon] - fs[prev_m]) * 2
-        first = date(today.year, today.month, 1)
-        before = _price_on(dates, vals, first - timedelta(days=1))
-        after_list = [(dd, v) for dd, v in zip(dates, vals) if first <= dd <= first + timedelta(days=2)]
-        obs = (f"{today.month}월 발권분 유류할증료가 편도 {fs[prev_m]:,}→{fs[mon]:,}원, 왕복 약 {diff:+,}원 "
-               f"(대한항공 기준, 저가 항공사는 금액이 다름)")
-        if before and after_list:
-            dd, v = after_list[-1]
-            gap = v - before
-            obs += (f". 이 노선 가격은 {(first - timedelta(days=1)).month}/{(first - timedelta(days=1)).day}→"
-                    f"{dd.month}/{dd.day} " + ("변화 없음" if gap == 0 else f"{gap:+,}원"))
-        out.append({"요인": "유류할증료", "관찰": obs, "근거": "같은 시기 관찰"})
+    #    한 노선의 일치는 우연일 수 있으므로, 6개 노선 중 대부분(4곳 이상)에서
+    #    '월초 전후 가격 변화 ≈ 그 노선의 할증료 변화'일 때만 '데이터로 확인'으로 올립니다.
+    me = _surcharge_gap(d, route, today)
+    if me:
+        diff, gap, d0, d1 = me
+        checks = [_surcharge_gap(d, r["route"], today) for r in results]
+        checks = [c for c in checks if c and c[1] is not None]
+        n_match = sum(_surcharge_match(c[0], c[1]) for c in checks)
+        mon = today.month
+        obs = (f"{mon}월 발권분 유류할증료 왕복 약 {diff:+,}원 (대한항공 기준, 저가 항공사는 금액이 다름)")
+        if gap is not None:
+            obs += (f". 이 노선 가격은 {d0.month}/{d0.day}→{d1.month}/{d1.day} "
+                    + ("변화 없음" if gap == 0 else f"{gap:+,}원")
+                    + (" (할증료 변화와 비슷)" if _surcharge_match(diff, gap) else " (할증료 변화와 다름)"))
+        if checks:
+            obs += f". 6개 노선 중 {n_match}곳에서 월초 전후 가격 변화가 각자의 할증료 변화와 비슷함"
+        strong = len(checks) >= 4 and n_match >= 4 and gap is not None and _surcharge_match(diff, gap)
+        out.append({"요인": "유류할증료", "관찰": obs, "근거": "데이터로 확인" if strong else "같은 시기 관찰"})
 
     # 4. 출발까지 남은 기간 (예약 시점)
     c30 = None
