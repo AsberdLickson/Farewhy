@@ -17,11 +17,13 @@ import pandas as pd
 import insights
 import ui
 from analyze import CITY, KST, WINDOW_DAYS, backtest, judge_all, load_data, position_text
+from db import load_env
 
 LEVEL_KO = {"low": "낮음", "typical": "보통", "high": "높음"}
 
 
 def main():
+    load_env()                      # .env의 SUPABASE_URL·KEY를 읽음 (explain.py와 같은 방식)
     today = datetime.now(KST).date()
     d = load_data()
     results = judge_all(d)
