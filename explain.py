@@ -52,8 +52,8 @@ SYSTEM_PROMPT = """너는 항공권 가격 판단의 '이유'를 설명하는 �
    한 문장에 사실 하나만 늘어놓지 말고, 사실이 판단에 어떤 의미인지 이어서 설명한다.
    예: '하루 평균 등락 폭이 4.2%라 며칠 사이에도 가격이 크게 바뀔 수 있어요'
 7. 신뢰가 '낮음'인 관점의 내용은 문장 안에서도 '데이터가 부족해 참고만 하세요'처럼 낮다는 걸 밝힌다.
-   신뢰 '보통'은 데이터 부족이 아니라 '과거 패턴·캐시 가격이라 단정할 수 없다'는 뜻이다. '보통'인 관점에 '데이터가 부족'이라고 쓰지 않는다.
-   신뢰 수준은 화면에 배지로 따로 붙으니 본문에 '(신뢰는 보통이에요)' 같은 말을 쓰지 않는다.
+   신뢰가 '높음'·'보통'인 관점은 사실과 그 의미만 쓴다. '보통'이면 '~일 수 있어요'처럼 단정하지 않는 말투면 충분하다.
+   신뢰 수준·데이터 양·참고 여부에 대한 말은 화면이 배지로 따로 보여주므로 본문에 쓰지 않는다.
 8. caution에는 이 설명 전체에서 가장 조심해야 할 한계 하나를 쓴다. 환율 이야기는 쓰지 않는다.
 9. 모든 문장은 한국어 해요체(~예요, ~어요)로 쓴다.
 아래 JSON 형식으로만 답한다:
@@ -152,7 +152,9 @@ def call_gemini(facts_text, key):
         "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
     }
     candidates = ([os.environ["GEMINI_MODEL"]] if os.environ.get("GEMINI_MODEL") else []) \
-        + ([_model_cache["ok"]] if "ok" in _model_cache else []) + MODEL_CANDIDATES
+        + MODEL_CANDIDATES + ([_model_cache["ok"]] if "ok" in _model_cache else [])
+    if os.environ.get("NO_LITE"):            # --no-lite: Flash만 사용
+        candidates = [m for m in candidates if "lite" not in m]
     tried = []
     for attempt in range(2):
         for model in dict.fromkeys(candidates):
@@ -170,8 +172,9 @@ def call_gemini(facts_text, key):
             r.raise_for_status()
             text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
             _model_cache["ok"] = model
+            _model_cache["tried"] = tried
             return json.loads(text), model
-        if attempt == 0:                      # 별칭이 모두 없으면 실제 목록에서 찾기
+        if attempt == 0 and all(t.endswith(":404") for t in tried):   # 별칭이 모두 없을 때만 실제 목록에서 찾기
             candidates = _list_flash_models(key)[:3]
     raise RuntimeError(f"사용할 수 있는 Gemini 모델을 찾지 못했습니다 ({', '.join(tried)})")
 
@@ -189,6 +192,19 @@ def today_hashes():
                      headers=headers, timeout=20)
     r.raise_for_status()
     return {x["route"]: (x["facts_hash"], x["source"]) for x in r.json()}
+
+
+HEDGE = ("데이터가 부족", "단정할 수 없", "참고만 하", "신뢰는", "신뢰가 ")
+
+
+def clean_text(text, conf_level):
+    """배지와 겹치는 신뢰 표현을 걷어냄. 신뢰 '낮음' 관점은 그대로 둠."""
+    text = re.sub(r"\s*\([^)]*신뢰[^)]*\)", "", text).strip()
+    if conf_level == "낮음":
+        return text
+    parts = re.split(r"(?<=[.!?요])\s+", text)
+    keep = [x for x in parts if not any(h in x for h in HEDGE)]
+    return " ".join(keep).strip()
 
 
 def explain_route(d, route, key, results, bt, use_llm=True):
@@ -225,9 +241,12 @@ def explain_route(d, route, key, results, bt, use_llm=True):
     if answer is None:
         answer = template_answer(res, sec)
     # 신뢰 수준은 AI 답과 상관없이 코드가 계산한 값으로 붙입니다
-    items = [{"section": p["section"], "text": re.sub(r"\s*\([^)]*신뢰[^)]*\)", "", p["text"]).strip(),
-              "confidence": conf.get(p["section"], "보통")}
-             for p in answer["points"]]
+    items = []
+    for p in answer["points"]:
+        c = conf.get(p["section"], "보통")
+        text = clean_text(p["text"], c)
+        if text:
+            items.append({"section": p["section"], "text": text, "confidence": c})
     row.update(headline=answer["headline"],
                points={"items": items, "overall": overall, "why": why},
                caution=answer.get("caution", ""), source=source, validated=validated)
@@ -240,9 +259,12 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-llm", action="store_true")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--no-lite", action="store_true", help="Flash만 쓰고, 실패한 노선은 저장하지 않음")
     ap.add_argument("--only", default="", help="일부 노선만 (예: --only 오사카,방콕)")
     args = ap.parse_args()
 
+    if args.no_lite:
+        os.environ["NO_LITE"] = "1"
     key = os.environ.get("GEMINI_KEY")
     if not key and not args.no_llm:
         print("[안내] GEMINI_KEY가 없어 기본 설명으로 저장합니다.")
@@ -262,11 +284,17 @@ def main():
             continue
         if not args.no_llm and key:
             row = explain_route(d, route, key, results, bt)
+        if args.no_lite and row["source"] != "gemini":
+            print(f"\n[{CITY[route]}] Flash 실패 → 저장하지 않고 기존 설명 유지 ({str(row['raw'])[:120]})")
+            continue
         rows.append(row)
+        fails = [t for t in _model_cache.get("tried", []) if not t.endswith(":200")]
         mark = "AI·검증 통과" if row["source"] == "gemini" else (
             ("기본 설명 (AI 호출 실패: " + row["raw"][4:60] + ")") if str(row["raw"]).startswith("오류:")
             else f"기본 설명 (AI 검증 실패: {row['bad_numbers']})" if row["raw"] else "기본 설명")
         print(f"\n[{CITY[route]}] {row['verdict']} · {mark}" + (f" · {row['model']}" if row["model"] else ""))
+        if row["source"] == "gemini" and fails:
+            print(f"  (앞선 시도: {', '.join(fails)})")
         print("  " + row["headline"])
         for p in row["points"]["items"]:
             print(f"   - [{p['section']} · 신뢰 {p['confidence']}] {p['text']}")
