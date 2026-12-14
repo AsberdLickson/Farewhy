@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 import destinations as dest
 import insights
 import ui
-from analyze import CITY, KST, WINDOW_DAYS, backtest, judge_all, load_data, position_text
+from analyze import CITY, KST, WINDOW_DAYS, backtest, judge_all, load_data, position_text, track_record
 from collect import SERP_OUTBOUND, SERP_RETURN
 from db import load_env
 
@@ -41,12 +41,13 @@ load_env()
 @st.cache_data(ttl=600, show_spinner="가격 데이터를 불러오는 중…")
 def get_data():
     d = load_data()
-    return d, judge_all(d), backtest(d)
+    return d, judge_all(d), backtest(d), track_record(d)
 
 
-d, results, (bt, bt_summary) = get_data()
+d, results, (bt, bt_summary), (tr, tr_summary) = get_data()
 by_route = {r["route"]: r for r in results}
 
+STALE_HOURS = 36          # 마지막 수집이 이보다 오래되면 '데이터 지연' 표시
 VERDICT_STYLE = {"살 만함": st.success, "지켜보기": st.warning, "기다리기": st.error}
 LEVEL_KO = {"low": "낮음", "typical": "보통", "high": "높음"}
 
@@ -200,6 +201,24 @@ any_r = results[0]
 st.markdown(" ".join(f"{verdict_chip(v)} {n}곳" for v, n in counts.items()) +
             f" &nbsp; :gray[왕복 {any_r['outbound'][5:].replace('-', '/')}~{any_r['return'][5:].replace('-', '/')} · "
             f"출발까지 {any_r['days_left']}일]")
+
+# 데이터 최신성 + 판단 적중 기록 한 줄 (피드백 반영: 끊김과 정확도를 첫 화면에서 보이게)
+_ins = d["insights"]
+_last = _ins["collected_at"].max() if not _ins.empty else None
+if _last is not None:
+    _hours = (datetime.now(KST) - _last.to_pydatetime()).total_seconds() / 3600
+    _when = f"{_last:%m/%d %H:%M} ({_hours:.0f}시간 전)"
+    fresh = (f":orange-background[⚠ 데이터 지연] 마지막 가격 수집 {_when} · 수집이 늦어져 판단 신뢰도가 낮을 수 있어요"
+             if _hours > STALE_HOURS else f":green-background[● 최신] 마지막 가격 수집 {_when}")
+else:
+    fresh = ":gray-background[수집 기록 없음]"
+if tr_summary and tr_summary.get("채점 수"):
+    rec = (f"📊 지금까지 채점된 판단 {tr_summary['채점 수']}건 중 {tr_summary['적중 수']}건 적중"
+           f" ({tr_summary['적중률(%)']}%)")
+else:
+    rec = "📊 판단 적중 기록: 채점할 판단이 쌓이는 중"
+st.markdown(f"{fresh} &nbsp;·&nbsp; {rec} &nbsp;"
+            f"<a href='#record' target='_self'>기록 보기 ↓</a>", unsafe_allow_html=True)
 
 order = favs + [x for x in by_route if x not in favs]       # 관심 여행지를 앞으로
 if "route_sel" not in st.session_state or st.session_state["route_sel"] not in by_route:
@@ -424,9 +443,75 @@ st.caption("기후: Open-Meteo 과거 날씨(CC BY 4.0) 2016~2025년 평균 · �
 
 st.divider()
 
-# 백테스트 ------------------------------------------------------------------
-st.markdown('<div id="backtest" class="fw-anchor"></div>', unsafe_allow_html=True)
-with st.expander("판단 규칙은 얼마나 맞았을까? (과거 가격 이력으로 검증)"):
+# 실제 판단 기록 (적중 기록) + 백테스트 ------------------------------------------
+st.markdown('<div id="record" class="fw-anchor"></div><div id="backtest" class="fw-anchor"></div>',
+            unsafe_allow_html=True)
+st.markdown('<p class="fw-section">TRACK RECORD</p>', unsafe_allow_html=True)
+st.subheader("실제 판단 기록: 언제살래의 판단은 맞았을까?")
+st.caption("그날 화면에 나간 판단을, 이후 7일 동안의 실제 가격(구글 항공권 가격 이력)과 대조해 채점합니다. "
+           "7일 안에 3% 넘게 내렸으면 '기다리기'가, 아니면 '살 만함'이 맞은 것으로 봅니다. "
+           "언제살래는 가격을 예측하지 않으므로, 예측 오차 대신 판단의 적중 여부와 그 금액을 공개합니다.")
+if not tr_summary:
+    st.info("아직 채점할 판단이 없습니다. 판단 후 7일이 지나면 여기에 쌓입니다.")
+else:
+    s_ = tr_summary
+    c1, c2, c3, c4 = st.columns(4)
+    if s_["살 만함 적중률(%)"] is not None:
+        c1.metric(f"'살 만함' 적중률 ({s_['살 만함 수']}건)", f"{s_['살 만함 적중률(%)']}%",
+                  f"{s_['살 만함 적중률(%)'] - s_['기준선: 항상 지금 사기(%)']:+.1f}%p vs 항상 지금 사기")
+    else:
+        c1.metric("'살 만함' 적중률", "-", "채점된 건 없음", delta_color="off")
+    if s_["기다리기 적중률(%)"] is not None:
+        c2.metric(f"'기다리기' 적중률 ({s_['기다리기 수']}건)", f"{s_['기다리기 적중률(%)']}%",
+                  f"{s_['기다리기 적중률(%)'] - s_['기준선: 항상 기다리기(%)']:+.1f}%p vs 항상 기다리기")
+    else:
+        c2.metric("'기다리기' 적중률", "-", "채점된 건 없음", delta_color="off")
+    c3.metric("'살 만함' 뒤 평균 놓친 금액", won(s_["살 만함 평균 놓친 금액(원)"]),
+              help="살 만함이라고 한 날, 이후 7일 안의 최저가가 그날보다 평균 얼마나 낮았나 (오르기만 했으면 0원)")
+    c4.metric("'기다리기' 뒤 평균 아낀 금액", won(s_["기다리기 평균 아낀 금액(원)"]),
+              help="기다리기라고 한 날, 이후 7일 안의 최저가가 그날보다 평균 얼마나 낮았나")
+    st.caption(f"기간 {s_['기간']} · 판단 {s_['판단 수']}건 중 채점 {s_['채점 수']}건 "
+               f"(지켜보기 {s_['지켜보기 수']}건은 채점 안 함, 아직 7일이 안 지난 {s_['채점 대기 수']}건은 채점 대기) · "
+               f"같은 기간 기준선: 항상 지금 사기 {s_['기준선: 항상 지금 사기(%)']}%, 항상 기다리기 {s_['기준선: 항상 기다리기(%)']}% · "
+               f"전체 평균 이후 7일 하락폭 {won(s_['전체 평균 이후 7일 하락폭(원)'])}")
+    if s_["채점 수"] < 30:
+        st.warning(f"채점된 판단이 {s_['채점 수']}건뿐이라 적중률은 참고용입니다. 기록이 쌓일수록 정확해집니다.", icon="ℹ️")
+    with st.expander(f"날짜별 판단과 실제 결과 보기 ({len(tr)}건, 최근 순)"):
+        view = pd.DataFrame({
+            "날짜": [f"{x.month}/{x.day}" for x in tr["day"]],
+            "노선": tr["city"],
+            "판단": [ui.VERDICT_ICON.get(v, v) for v in tr["verdict"]],
+            "그날 가격": [won(x) if pd.notna(x) else "-" for x in tr["price"]],
+            "이후 7일 최저": [won(int(x)) if pd.notna(x) else "-" for x in tr["min_after"]],
+            "차이": [won(int(x)) if pd.notna(x) else "-" for x in tr["gap"]],
+            "결과": tr["status"],
+        })
+        st.dataframe(view, hide_index=True, width="stretch")
+
+with st.expander("수집 운영 기록 (데이터가 빠짐없이 쌓이고 있나)"):
+    runs = d.get("runs", pd.DataFrame())
+    if runs is None or runs.empty:
+        st.caption("수집 기록 테이블(collect_runs)이 아직 없거나 비어 있습니다. 다음 수집부터 쌓입니다.")
+    else:
+        recent = runs[runs["started_at"] >= datetime.now(KST) - timedelta(days=30)]
+        jobs = recent[recent["source"] != "감시"]
+        ok = (jobs["status"] == "성공").mean() * 100 if len(jobs) else None
+        m1, m2, m3 = st.columns(3)
+        m1.metric("최근 30일 소스별 수집 성공률", f"{ok:.0f}%" if ok is not None else "-")
+        m2.metric("실패", f"{int((jobs['status'] == '실패').sum())}건")
+        m3.metric("예약 누락 경고", f"{int((recent['status'] == '경고').sum())}건")
+        st.dataframe(pd.DataFrame({
+            "시작": [f"{x:%m/%d %H:%M}" for x in runs["started_at"]],
+            "모드": runs["mode"], "실행": runs["trigger"], "소스": runs["source"],
+            "결과": runs["status"], "저장 행": runs["rows"], "이유": runs["error"].fillna(""),
+        }).head(60), hide_index=True, width="stretch")
+    st.caption("수집은 GitHub Actions가 하루 2번(09:23 전체, 21:23 가격만) 실행합니다. "
+               "구글 가격 이력은 매번 60일치를 받아 덮어쓰므로 하루 빠져도 다음 수집에서 채워지지만, "
+               "그날의 구글 가격 수준은 다시 받을 수 없어 빈 날로 남습니다.")
+
+with st.expander("참고: 과거 가격 이력에 규칙을 다시 적용한 모의 검증 (백테스트)"):
+    st.caption("위의 실제 기록과 달리, 서비스를 시작하기 전 기간까지 포함해 '그날 이 규칙대로 판단했다면'을 계산한 값입니다. "
+               "과거 날짜별 구글 가격 수준이 없어 60일 위치와 남은 일수만 씁니다.")
     if bt_summary:
         a, b = st.columns(2)
         if bt_summary["buy_acc"] is not None:
@@ -456,7 +541,7 @@ toc += [("chart", "📈", "가격 추이", "마우스로 날짜별 가격")]
 if favs:
     toc += [("mytrips", "⭐", "내 관심 여행지", ", ".join(CITY[f] for f in favs))]
 toc += [("travel", "🌤️", "여행지 정보", f"{CITY[route]} 날씨·낮 길이·공휴일"),
-        ("backtest", "✅", "판단 규칙 검증", "과거에 얼마나 맞았나")]
+        ("record", "✅", "실제 판단 기록", "판단이 실제로 맞았나")]
 with toc_main:
     st.markdown(ui.toc_chips_html(toc), unsafe_allow_html=True)
 with toc_side:

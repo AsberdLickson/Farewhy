@@ -7,10 +7,19 @@
 
 GitHub Actions는 하루 2번(한국 09:23·21:23 예약) 실행하고, 어느 예약인지로 모드를 정합니다.
 실제 실행은 몇 시간 늦어질 수 있어서 시계가 아니라 예약 이름으로 구분합니다.
-  09:23 예약 → light: Travelpayouts 가격만
-  21:23 예약 → full : + SerpApi 인사이트·가격 이력 + 환율(최근 3일)
+  09:23 예약 → full : Travelpayouts + SerpApi 인사이트·가격 이력 + 환율(최근 3일)
+  21:23 예약 → light: Travelpayouts 가격만
+  (처음에는 반대였으나, 밤 예약이 자주 밀리거나 빠져서 전체 수집을 아침으로 옮김. collect.yml 참고)
+
+수집 감시 (PIPELINE.md 참고)
+  - 소스마다 따로 실행하고, 한 소스가 실패해도 나머지는 계속 받습니다.
+  - 요청이 네트워크 오류나 서버 오류(5xx)로 실패하면 30초 뒤 한 번 더 시도합니다.
+  - 실행 결과(소스별 성공·실패, 저장 행 수, 오류)를 collect_runs 테이블에 남깁니다.
+  - 마지막 구글 인사이트 수집이 30시간 넘게 지났으면 '예약 누락'으로 보고 경고합니다.
+  - 실패나 경고가 있으면 마지막에 빨간불(exit 1)로 끝나 GitHub가 메일로 알립니다.
 """
 import argparse
+import os
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -44,6 +53,24 @@ SERP_RETURN = "2026-12-30"
 
 FX_KEEP = {"JPY(100)", "THB", "USD"}
 
+RETRY_WAIT = 30          # 요청 실패 시 다시 시도하기 전 기다리는 시간(초)
+MISSED_HOURS = 30        # 마지막 인사이트 수집이 이보다 오래되면 예약 누락으로 봄
+
+
+def get_retry(url, **kwargs):
+    """GET 요청. 네트워크 오류나 5xx면 RETRY_WAIT초 뒤 한 번만 다시 시도합니다.
+    4xx(키 오류·한도 초과 등)는 다시 해도 같으므로 바로 실패로 넘깁니다."""
+    try:
+        resp = requests.get(url, **kwargs)
+        if resp.status_code < 500:
+            return resp
+        reason = f"서버 오류 {resp.status_code}"
+    except requests.RequestException as e:
+        reason = f"네트워크 오류 {type(e).__name__}"
+    print(f"    ↻ {reason}, {RETRY_WAIT}초 뒤 다시 시도")
+    time.sleep(RETRY_WAIT)
+    return requests.get(url, **kwargs)
+
 
 # Travelpayouts ---------------------------------------------------------------
 def collect_travelpayouts():
@@ -51,7 +78,7 @@ def collect_travelpayouts():
     rows = []
     for r in ROUTES:
         for month in TP_MONTHS:
-            resp = requests.get(
+            resp = get_retry(
                 "https://api.travelpayouts.com/aviasales/v3/prices_for_dates",
                 headers={"X-Access-Token": token},
                 params={
@@ -85,6 +112,7 @@ def collect_travelpayouts():
             time.sleep(0.5)
     n = insert("prices", rows)
     print(f"  [TP] prices {n}행 저장")
+    return n
 
 
 # SerpApi ---------------------------------------------------------------------
@@ -106,7 +134,7 @@ def collect_serpapi():
         # (재시도는 인사이트가 없을 때만 하므로 SerpApi는 많아야 1회 더 씁니다)
         pi, data = None, {}
         for attempt, extra in enumerate([{"hl": "ko"}, {"hl": "en", "gl": "us"}]):
-            resp = requests.get("https://serpapi.com/search.json", params={**base, **extra}, timeout=60)
+            resp = get_retry("https://serpapi.com/search.json", params={**base, **extra}, timeout=60)
             resp.raise_for_status()
             data = resp.json()
             if data.get("error"):
@@ -150,9 +178,14 @@ def collect_serpapi():
             })
         time.sleep(1)
 
-    print(f"  [SERP] price_insights {insert('price_insights', insight_rows)}행 저장")
+    n_ins = insert("price_insights", insight_rows)
+    print(f"  [SERP] price_insights {n_ins}행 저장")
     n = upsert("price_history", history_rows, ["route", "outbound_date", "return_date", "date"])
     print(f"  [SERP] price_history {n}행 저장(덮어쓰기 포함)")
+    if n_ins < len(ROUTES):
+        # 일부 노선만 인사이트가 빠진 경우: 실패는 아니지만 기록에 남깁니다.
+        print(f"  [SERP] 인사이트 {len(ROUTES) - n_ins}개 노선 누락")
+    return n_ins
 
 
 # 수출입은행 환율 --------------------------------------------------------------
@@ -163,7 +196,7 @@ def collect_fx():
     rows = []
     for back in range(3):
         day = today - timedelta(days=back)
-        resp = requests.get(
+        resp = get_retry(
             "https://oapi.koreaexim.go.kr/site/program/financial/exchangeJSON",
             params={"authkey": env("EXIM_KEY"), "searchdate": day.strftime("%Y%m%d"), "data": "AP01"},
             timeout=20,
@@ -180,7 +213,48 @@ def collect_fx():
             for x in data
             if x.get("cur_unit") in FX_KEEP
         ]
-    print(f"  [FX] fx_rates {upsert('fx_rates', rows, ['date', 'currency'])}행 저장")
+    n = upsert('fx_rates', rows, ['date', 'currency'])
+    print(f"  [FX] fx_rates {n}행 저장")
+    return n
+
+
+# 수집 감시 --------------------------------------------------------------------
+def _rest_get(table, params):
+    key = env("SUPABASE_KEY")
+    headers = {"apikey": key}
+    if key.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {key}"
+    r = requests.get(f"{env('SUPABASE_URL').rstrip('/')}/rest/v1/{table}",
+                     params=params, headers=headers, timeout=20)
+    r.raise_for_status()
+    return r.json()
+
+
+def check_missed():
+    """마지막 구글 인사이트 수집 시각을 보고, 너무 오래됐으면 경고 문구를 돌려줍니다.
+    GitHub 예약이 아예 실행되지 않으면 빨간불도 켜지지 않으므로, 다음 실행에서 잡아냅니다."""
+    try:
+        rows = _rest_get("price_insights", {"select": "collected_at",
+                                            "order": "collected_at.desc", "limit": 1})
+    except Exception as e:
+        print(f"  [감시] 마지막 수집 시각 확인 실패: {e}")
+        return None
+    if not rows:
+        return None
+    last = datetime.fromisoformat(rows[0]["collected_at"].replace("Z", "+00:00")).astimezone(KST)
+    hours = (datetime.now(KST) - last).total_seconds() / 3600
+    print(f"  [감시] 마지막 인사이트 수집 {last:%m/%d %H:%M} ({hours:.0f}시간 전)")
+    if hours > MISSED_HOURS:
+        return f"마지막 인사이트 수집이 {hours:.0f}시간 전({last:%m/%d %H:%M})입니다. 예약 실행이 빠졌을 수 있습니다."
+    return None
+
+
+def log_run(rows):
+    """실행 결과를 collect_runs에 남깁니다. 테이블이 없어도 수집은 계속합니다."""
+    try:
+        insert("collect_runs", rows)
+    except Exception as e:
+        print(f"  [감시] 수집 기록 저장 실패 (schema_runs.sql을 실행했는지 확인): {e}")
 
 
 # 실행 -------------------------------------------------------------------------
@@ -192,22 +266,36 @@ def main():
     if mode == "auto":
         mode = "full" if datetime.now(KST).hour >= 12 else "light"
 
-    print(f"수집 시작 {datetime.now(KST):%Y-%m-%d %H:%M} KST, 모드: {mode}")
+    started = datetime.now(KST)
+    print(f"수집 시작 {started:%Y-%m-%d %H:%M} KST, 모드: {mode}")
+    trigger = os.environ.get("GITHUB_EVENT_NAME", "local")    # schedule / workflow_dispatch / local
+    missed = check_missed()          # 이번 수집 전에 확인해야 '빠진 시간'이 보입니다
+    if missed:
+        print(f"  [감시] 경고: {missed}")
+
     jobs = [("Travelpayouts", collect_travelpayouts)]
     if mode == "full":
         jobs += [("SerpApi", collect_serpapi), ("환율", collect_fx)]
 
-    failed = []
+    failed, runs = [], []
     for name, job in jobs:
+        t0 = time.time()
         try:
-            job()
+            n = job()
+            runs.append({"source": name, "status": "성공", "rows": n, "error": None})
         except Exception as e:      # 한 소스가 실패해도 나머지는 계속 수집
             print(f"  [{name}] 실패: {e}")
             failed.append(name)
+            runs.append({"source": name, "status": "실패", "rows": 0, "error": str(e)[:500]})
+        runs[-1]["seconds"] = round(time.time() - t0, 1)
+    if missed:
+        runs.append({"source": "감시", "status": "경고", "rows": 0, "error": missed, "seconds": 0})
+    log_run([{**x, "started_at": started.isoformat(), "mode": mode, "trigger": trigger} for x in runs])
 
-    if failed:
-        print("실패한 소스:", ", ".join(failed))
-        sys.exit(1)                 # GitHub Actions에 빨간불로 표시
+    if failed or missed:
+        if failed:
+            print("실패한 소스:", ", ".join(failed))
+        sys.exit(1)                 # GitHub Actions에 빨간불 → 저장소 주인에게 메일 알림
     print("완료")
 
 

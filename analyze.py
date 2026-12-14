@@ -60,6 +60,10 @@ def load_data():
         d["reports"] = _fetch("reports")
     except Exception:
         d["reports"] = pd.DataFrame()
+    try:                                  # 수집 기록 (schema_runs.sql 실행 후 생김)
+        d["runs"] = _fetch("collect_runs")
+    except Exception:
+        d["runs"] = pd.DataFrame()
     return prepare(d)
 
 
@@ -93,6 +97,13 @@ def prepare(d):
         rep["day"] = pd.to_datetime(rep["day"]).dt.date
         rep = rep.sort_values("day")
     d["reports"] = rep
+
+    runs = d.get("runs", pd.DataFrame())
+    if runs is not None and not runs.empty:
+        runs = runs.copy()
+        runs["started_at"] = pd.to_datetime(runs["started_at"], utc=True).dt.tz_convert(KST)
+        runs = runs.sort_values("started_at", ascending=False)
+    d["runs"] = runs if runs is not None else pd.DataFrame()
 
     hol = d["holidays"].copy()
     hol["date"] = pd.to_datetime(hol["date"]).dt.date
@@ -274,6 +285,93 @@ def backtest(d, horizon=7, min_history=21):
         "wait_baseline": round(float(bt["dropped"].mean()) * 100, 1),
     }
     return bt, summary
+
+
+def track_record(d, horizon=7):
+    """서비스가 실제로 낸 판단(reports)을 이후 실제 가격과 대조해 채점합니다.
+
+    백테스트(backtest)는 과거 이력에 규칙을 '다시 적용한' 모의 계산이고,
+    이 함수는 그날 화면에 나갔던 판단 그대로를 채점하는 '실제 기록'입니다.
+
+    - 그날 가격  : 구글 가격 이력(price_history)의 그날 가격. 없으면 그날 인사이트 최저가
+    - 이후 최저가: 판단 다음 날부터 horizon일 동안의 가격 이력 중 최저
+    - 채점 기준  : 백테스트와 같음. 3% 넘게 내렸으면 기다리기 정답, 아니면 살 만함 정답
+    - 차이(원)  : 그날 가격 - 이후 최저가 (오르기만 했으면 0원)
+                  살 만함이면 '놓친 금액', 기다리기면 '아낀 금액'으로 읽습니다.
+    - 지켜보기는 채점하지 않고 건수만 셉니다.
+    - 이후 horizon일치 가격이 아직 없으면 '채점 대기'입니다.
+    반환: (날짜별 표 DataFrame, 요약 dict)
+    """
+    rep = d.get("reports", pd.DataFrame())
+    if rep is None or rep.empty:
+        return pd.DataFrame(), {}
+    h = d["history"]
+    ins = d["insights"]
+    rows = []
+    for _, x in rep.iterrows():
+        route, day, verdict = x["route"], x["day"], x.get("verdict")
+        if verdict not in ("살 만함", "지켜보기", "기다리기"):
+            continue
+        g = h[h["route"] == route]
+        price_of = dict(zip(g["date"], (int(v) for v in g["price"])))
+        base = price_of.get(day)
+        if base is None:
+            gi = ins[(ins["route"] == route) & (ins["day"] == day)]["lowest_price"].dropna()
+            base = int(gi.iloc[-1]) if not gi.empty else None
+        future = [price_of[day + timedelta(days=k)] for k in range(1, horizon + 1)
+                  if day + timedelta(days=k) in price_of]
+        last_known = max(price_of) if price_of else None
+        complete = last_known is not None and last_known >= day + timedelta(days=horizon) and len(future) > 0
+        row = {"day": day, "route": route, "city": CITY.get(route, route), "verdict": verdict,
+               "price": base, "min_after": min(future) if future else None}
+        if base is None or not complete:
+            row.update(status="채점 대기", correct=None, gap=None, dropped=None, min_after=None)
+        else:
+            dropped = row["min_after"] < base * (1 - DROP)
+            gap = max(0, base - row["min_after"])
+            if verdict == "지켜보기":
+                status, correct = "채점 안 함", None
+            else:
+                correct = (verdict == "기다리기") == dropped
+                status = "맞음" if correct else "틀림"
+            row.update(status=status, correct=correct, gap=gap, dropped=dropped)
+        rows.append(row)
+    tr = pd.DataFrame(rows)
+    if tr.empty:
+        return tr, {}
+    tr = tr.sort_values(["day", "route"], ascending=[False, True]).reset_index(drop=True)
+
+    done = tr[tr["status"] != "채점 대기"]          # 이후 가격이 다 나온 날 (지켜보기 포함)
+    scored = done[done["verdict"] != "지켜보기"]
+    buy = scored[scored["verdict"] == "살 만함"]
+    wait = scored[scored["verdict"] == "기다리기"]
+
+    def pct(s):
+        return round(float(s.mean()) * 100, 1) if len(s) else None
+
+    def avg(s):
+        return int(round(float(s.mean()))) if len(s) else None
+
+    summary = {
+        "기간": f"{tr['day'].min()} ~ {tr['day'].max()}",
+        "판단 수": len(tr),
+        "채점 수": len(scored),
+        "적중 수": int(scored["correct"].sum()) if len(scored) else 0,
+        "적중률(%)": pct(scored["correct"].astype(bool)) if len(scored) else None,
+        "살 만함 수": len(buy),
+        "살 만함 적중률(%)": pct(buy["correct"].astype(bool)) if len(buy) else None,
+        "기다리기 수": len(wait),
+        "기다리기 적중률(%)": pct(wait["correct"].astype(bool)) if len(wait) else None,
+        "지켜보기 수": int((tr["verdict"] == "지켜보기").sum()),
+        "채점 대기 수": int((tr["status"] == "채점 대기").sum()),
+        # 같은 날들(지켜보기 포함, 채점 끝난 날)에 항상 같은 선택을 했을 때
+        "기준선: 항상 지금 사기(%)": pct(~done["dropped"].astype(bool)) if len(done) else None,
+        "기준선: 항상 기다리기(%)": pct(done["dropped"].astype(bool)) if len(done) else None,
+        "살 만함 평균 놓친 금액(원)": avg(buy["gap"]),
+        "기다리기 평균 아낀 금액(원)": avg(wait["gap"]),
+        "전체 평균 이후 7일 하락폭(원)": avg(done["gap"]),
+    }
+    return tr, summary
 
 
 # 단독 실행 -----------------------------------------------------------------

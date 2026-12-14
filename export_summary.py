@@ -4,7 +4,8 @@
 
 결과
   - summary_routes.csv  : 노선별 화면 수치 (카드 · '왜' 섹션 · 위치 막대)
-  - summary_overall.csv : 전체 집계 (판단별 노선 수, 백테스트)
+  - summary_overall.csv : 전체 집계 (판단별 노선 수, 백테스트, 실제 판단 적중 기록)
+  - track_record.csv    : 날짜별 실제 판단과 이후 7일 결과 (화면의 '실제 판단 기록' 표)
   - 화면에도 같은 표를 출력합니다. 이 출력을 그대로 보내 주시면 문서에 옮깁니다.
 
 app.py와 같은 함수(judge_all, backtest, zone_cuts, factor_checklist)를 쓰므로
@@ -16,7 +17,7 @@ import pandas as pd
 
 import insights
 import ui
-from analyze import CITY, KST, WINDOW_DAYS, backtest, judge_all, load_data, position_text
+from analyze import CITY, KST, WINDOW_DAYS, backtest, judge_all, load_data, position_text, track_record
 from db import load_env
 
 LEVEL_KO = {"low": "낮음", "typical": "보통", "high": "높음"}
@@ -28,6 +29,7 @@ def main():
     d = load_data()
     results = judge_all(d)
     bt, s = backtest(d)
+    tr, ts = track_record(d)
 
     rows = []
     for r in results:
@@ -73,17 +75,22 @@ def main():
         {"항목": "기준선: 항상 지금 사기 정답률(%)", "값": s.get("baseline_acc")},
         {"항목": "기다리기 건수 / 정답률(%)", "값": f"{s.get('wait_n')} / {s.get('wait_acc')}"},
         {"항목": "기준선: 항상 기다리기 정답률(%)", "값": s.get("wait_baseline")},
-    ])
+    ] + [{"항목": f"[실제 기록] {k}", "값": v} for k, v in ts.items()])
 
     routes.to_csv("summary_routes.csv", index=False, encoding="utf-8-sig")
     overall.to_csv("summary_overall.csv", index=False, encoding="utf-8-sig")
+    if not tr.empty:
+        tr.rename(columns={"day": "날짜", "city": "노선", "verdict": "판단", "price": "그날 가격(원)",
+                           "min_after": "이후 7일 최저(원)", "gap": "차이(원)", "status": "결과"}) \
+          .drop(columns=["route", "correct", "dropped"]) \
+          .to_csv("track_record.csv", index=False, encoding="utf-8-sig")
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", 30)
     print("\n[노선별 화면 수치]")
     print(routes.to_string(index=False))
     print("\n[전체 집계]")
     print(overall.to_string(index=False))
-    print("\nsummary_routes.csv, summary_overall.csv 저장")
+    print("\nsummary_routes.csv, summary_overall.csv, track_record.csv 저장")
 
 
 if __name__ == "__main__":
