@@ -60,6 +60,10 @@ def load_data():
         d["reports"] = _fetch("reports")
     except Exception:
         d["reports"] = pd.DataFrame()
+    try:                                  # 수집 기록 (schema_runs.sql 실행 후 생김)
+        d["runs"] = _fetch("collect_runs")
+    except Exception:
+        d["runs"] = pd.DataFrame()
     return prepare(d)
 
 
@@ -93,6 +97,13 @@ def prepare(d):
         rep["day"] = pd.to_datetime(rep["day"]).dt.date
         rep = rep.sort_values("day")
     d["reports"] = rep
+
+    runs = d.get("runs", pd.DataFrame())
+    if runs is not None and not runs.empty:
+        runs = runs.copy()
+        runs["started_at"] = pd.to_datetime(runs["started_at"], utc=True).dt.tz_convert(KST)
+        runs = runs.sort_values("started_at", ascending=False)
+    d["runs"] = runs if runs is not None else pd.DataFrame()
 
     hol = d["holidays"].copy()
     hol["date"] = pd.to_datetime(hol["date"]).dt.date

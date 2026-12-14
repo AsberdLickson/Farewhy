@@ -30,6 +30,9 @@ def main():
     load_env()
     today = datetime.now(KST).date()
     d = load_data()
+    # 오늘 전체 수집(09:23 예약)이 아직 없으면 오늘은 공백으로 세지 않습니다.
+    ins_days = set(d["insights"]["day"]) if not d["insights"].empty else set()
+    until = today if today in ins_days else today - timedelta(days=1)
     print(f"점검 시각 {datetime.now(KST):%Y-%m-%d %H:%M} KST\n")
 
     # 1. 판단 기록 ------------------------------------------------------------
@@ -44,7 +47,7 @@ def main():
             vc = g["verdict"].value_counts().to_dict()
             print(f"  {CITY[r['route']]:<5} {len(g):>3}건  " +
                   " · ".join(f"{k} {v}" for k, v in vc.items()))
-        gaps = date_gaps(rep["day"].unique(), rep["day"].min(), today)
+        gaps = date_gaps(rep["day"].unique(), rep["day"].min(), until)
         print(f"  판단이 하나도 없는 날: {len(gaps)}일 " + (", ".join(map(str, gaps)) if gaps else ""))
 
     # 2. 판단 적중 기록 -------------------------------------------------------
@@ -66,7 +69,7 @@ def main():
         print(f"  기간 {first} ~ {ins['day'].max()} · {ins['day'].nunique()}일")
         for r in ROUTES:
             days = ins[ins["route"] == r["route"]]["day"].unique()
-            gaps = date_gaps(days, first, today)
+            gaps = date_gaps(days, first, until)
             print(f"  {CITY[r['route']]:<5} 수집 {len(days)}일 · 공백 {len(gaps)}일 " +
                   (", ".join(f"{g.month}/{g.day}" for g in gaps) if gaps else ""))
 
