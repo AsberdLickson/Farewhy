@@ -73,6 +73,9 @@ def main():
         if gaps_h:
             print(f"  전체 수집 간격: 최대 {max(gaps_h):.0f}시간 · 36시간 넘은 간격 "
                   f"{sum(g > 36 for g in gaps_h)}번 (날짜 공백은 실행 지연으로 생긴 것일 수 있음)")
+            for t0, t1, g in zip(times, times[1:], gaps_h):
+                if g > 36:
+                    print(f"    · {t0:%m/%d %H}시 → {t1:%m/%d %H}시 ({g:.0f}시간)")
         for r in ROUTES:
             days = ins[ins["route"] == r["route"]]["day"].unique()
             gaps = date_gaps(days, first, until)
