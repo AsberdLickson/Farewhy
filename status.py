@@ -67,6 +67,12 @@ def main():
     else:
         first = ins["day"].min()
         print(f"  기간 {first} ~ {ins['day'].max()} · {ins['day'].nunique()}일")
+        # 날짜로 세면 늦은 실행이 자정을 넘길 때 공백처럼 보이므로, 수집 사이 간격도 함께 봅니다.
+        times = sorted(ins["collected_at"].dt.floor("h").unique())
+        gaps_h = [(b - a).total_seconds() / 3600 for a, b in zip(times, times[1:])]
+        if gaps_h:
+            print(f"  전체 수집 간격: 최대 {max(gaps_h):.0f}시간 · 36시간 넘은 간격 "
+                  f"{sum(g > 36 for g in gaps_h)}번 (날짜 공백은 실행 지연으로 생긴 것일 수 있음)")
         for r in ROUTES:
             days = ins[ins["route"] == r["route"]]["day"].unique()
             gaps = date_gaps(days, first, until)
